@@ -304,58 +304,59 @@ function Dashboard() {
 
   const monthlySummary = useMemo(() => {
     if (!entries) return { monthlyBalance: 0 };
+    
     const now = new Date();
     const monthStart = startOfMonth(now);
-    const monthEnd = endOfMonth(now);
+    const todayDate = endOfDay(now); // process up to the end of today
 
-    const monthlyEntries = entries.filter((entry) => {
-      if (!entry.timestamp) return false;
-      const entryDate = entry.timestamp.toDate();
-      return isWithinInterval(entryDate, { start: monthStart, end: monthEnd });
-    });
+    // Get all days from the start of the month until today
+    const daysInMonthSoFar = eachDayOfInterval({ start: monthStart, end: todayDate });
+    
+    let totalMonthlyBalance = 0;
 
-    const dailyHoursMap = new Map<string, number>();
+    for (const day of daysInMonthSoFar) {
+      const dateStr = format(day, 'yyyy-MM-dd');
+      const requiredHoursForDay = getRequiredHoursForDay(day);
 
-    for (const entry of monthlyEntries) {
-      if (!entry.timestamp) continue;
-      const dateStr = format(entry.timestamp.toDate(), 'yyyy-MM-dd');
-      if (!dailyHoursMap.has(dateStr)) {
-        dailyHoursMap.set(dateStr, 0);
+      // If it's a non-working day, the balance effect is 0
+      if (requiredHoursForDay === 0) {
+        continue;
       }
-    }
 
-    let totalMonthlyHours = 0;
-    let monthlyTarget = 0;
-
-    dailyHoursMap.forEach((_, dateStr) => {
-      const dayEntries = monthlyEntries
-        .filter(
-          (e) => e.timestamp && format(e.timestamp.toDate(), 'yyyy-MM-dd') === dateStr
-        )
+      // Filter entries for the specific day
+      const dayEntries = entries
+        .filter((e) => e.date === dateStr && e.timestamp)
         .sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
-
+      
       let dailyTotalMillis = 0;
       let lastCheckIn: number | null = null;
+      let isCurrentlyCheckedIn = false;
 
       for (const entry of dayEntries) {
         if (entry.type === 'CHECK_IN') {
           lastCheckIn = entry.timestamp.toMillis();
+          isCurrentlyCheckedIn = true;
         } else if (entry.type === 'CHECK_OUT' && lastCheckIn) {
           dailyTotalMillis += entry.timestamp.toMillis() - lastCheckIn;
           lastCheckIn = null;
+          isCurrentlyCheckedIn = false;
         }
       }
 
-      if (dailyTotalMillis > 0) {
-        const dailyHours = dailyTotalMillis / (1000 * 60 * 60);
-        dailyHoursMap.set(dateStr, dailyHours);
-        totalMonthlyHours += dailyHours;
-        monthlyTarget += getRequiredHoursForDay(parseISO(dateStr));
+      // If it's today and the user is still checked in, count time up to now
+      if (dateStr === today && isCurrentlyCheckedIn && lastCheckIn) {
+        dailyTotalMillis += new Date().getTime() - lastCheckIn;
       }
-    });
+      
+      const dailyHoursWorked = dailyTotalMillis / (1000 * 60 * 60);
+      const dailyBalance = dailyHoursWorked - requiredHoursForDay;
+      
+      totalMonthlyBalance += dailyBalance;
+    }
+    
+    return { monthlyBalance: totalMonthlyBalance };
+  }, [entries, holidays, currentTime]);
 
-    return { monthlyBalance: totalMonthlyHours - monthlyTarget };
-  }, [entries, holidays]);
 
   const latestCheckIn = useMemo(
     () =>
