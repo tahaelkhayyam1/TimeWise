@@ -130,6 +130,31 @@
         "name",
         "value"
       ]
+    },
+    "Holiday": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Holiday",
+      "type": "object",
+      "description": "Represents a holiday or a leave day.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the holiday (e.g., YYYY-MM-DD)."
+        },
+        "date": {
+          "type": "string",
+          "description": "The date of the holiday (YYYY-MM-DD)."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of the holiday (e.g., New Year's Day, Leave Day)."
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "name"
+      ]
     }
   },
   "auth": {
@@ -211,8 +236,24 @@
             }
           ]
         }
+      },
+       {
+        "path": "/holidays/{holidayId}",
+        "definition": {
+          "entityName": "Holiday",
+          "schema": {
+            "$ref": "#/backend/entities/Holiday"
+          },
+          "description": "Stores global holidays and user-specific leave days. The holidayId is the date string (YYYY-MM-DD).",
+          "params": [
+            {
+              "name": "holidayId",
+              "description": "The unique identifier for the holiday (date string)."
+            }
+          ]
+        }
       }
     ],
-    "reasoning": "This Firestore structure is designed for a time-tracking system, prioritizing security, scalability, and maintainability. It leverages path-based ownership and structural segregation to simplify security rules and ensure authorization independence. The structure avoids `get()` calls in security rules by storing each user's data under their respective userId. The `time_entries` collection is designed such that documents are stored inside collections named after the user's id for ease of authorization and to avoid the need to scan an entire collection for time entries belonging to a specific user. Similarly, the `daily_summaries` collection utilizes the same pattern to ensure authorization independence. The structure supports the required QAPs by segregating data based on ownership (users) and function (time entries, daily summaries, settings)."
+    "reasoning": "This Firestore structure is designed for a time-tracking system, prioritizing security, scalability, and maintainability. It leverages path-based ownership and structural segregation to simplify security rules and ensure authorization independence. The structure avoids `get()` calls in security rules by storing each user's data under their respective userId. The `time_entries` collection is designed such that documents are stored inside collections named after the user's id for ease of authorization and to avoid the need to scan an entire collection for time entries belonging to a specific user. Similarly, the `daily_summaries` collection utilizes the same pattern to ensure authorization independence. The structure supports the required QAPs by segregating data based on ownership (users) and function (time entries, daily summaries, settings). The new `holidays` collection stores non-working days."
   }
 }

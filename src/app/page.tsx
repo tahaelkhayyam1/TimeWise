@@ -25,6 +25,7 @@ import {
   CalendarDays,
   Plus,
   Pencil,
+  CalendarPlus,
 } from 'lucide-react';
 import {
   collection,
@@ -49,6 +50,10 @@ import {
   endOfDay,
   getDay,
   parseISO,
+  startOfMonth,
+  endOfMonth,
+  eachDayOfInterval,
+  isWeekend,
 } from 'date-fns';
 import { useMemo, useState, useEffect } from 'react';
 import { Input } from '@/components/ui/input';
@@ -177,6 +182,7 @@ function Dashboard() {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [editingEntry, setEditingEntry] = useState<any | null>(null);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
+  const [leaveDate, setLeaveDate] = useState<Date | undefined>(new Date());
 
   const manualForm = useForm<ManualEntryForm>({
     resolver: zodResolver(manualEntrySchema),
@@ -200,7 +206,23 @@ function Dashboard() {
     }
   }, [editingEntry, editForm]);
 
+  const holidaysRef = useMemoFirebase(
+    () => collection(firestore, 'holidays'),
+    [firestore]
+  );
+  const { data: holidaysData } = useCollection<{ date: string; name: string }>(
+    holidaysRef
+  );
+  const holidays = useMemo(
+    () => holidaysData?.map((h) => h.date) || [],
+    [holidaysData]
+  );
+
   const getRequiredHoursForDay = (date: Date) => {
+    const dateStr = format(date, 'yyyy-MM-dd');
+    if (isWeekend(date) || holidays.includes(dateStr)) {
+      return 0;
+    }
     const dayOfWeek = getDay(date); // Sunday is 0, Monday is 1
     if (dayOfWeek >= 1 && dayOfWeek <= 4) {
       // Monday to Thursday
@@ -215,7 +237,7 @@ function Dashboard() {
 
   const requiredHoursToday = useMemo(
     () => getRequiredHoursForDay(new Date()),
-    [currentTime]
+    [currentTime, holidays]
   );
 
   const timeEntriesRef = useMemoFirebase(
@@ -281,7 +303,7 @@ function Dashboard() {
   }, [entries, today, requiredHoursToday, currentTime]);
 
   const weeklySummary = useMemo(() => {
-    if (!entries) return { weeklyBalance: 0, weeklyTarget: 0 };
+    if (!entries) return { weeklyBalance: 0 };
 
     const now = new Date();
     const weekStart = startOfWeek(now, { weekStartsOn: 1 });
@@ -294,17 +316,17 @@ function Dashboard() {
     });
 
     const dailyHoursMap = new Map<string, number>();
-
     let weeklyTarget = 0;
-    let currentDate = new Date(weekStart);
+    
+    const daysInWeek = eachDayOfInterval({ start: weekStart, end: weekEnd });
 
-    while (currentDate <= now && currentDate <= weekEnd) {
-      const dateStr = format(currentDate, 'yyyy-MM-dd');
+    for (const day of daysInWeek) {
+      if (day > now) continue;
+      const dateStr = format(day, 'yyyy-MM-dd');
       dailyHoursMap.set(dateStr, 0);
-      weeklyTarget += getRequiredHoursForDay(currentDate);
-      currentDate.setDate(currentDate.getDate() + 1);
+      weeklyTarget += getRequiredHoursForDay(day);
     }
-
+    
     dailyHoursMap.forEach((_, dateStr) => {
       const dayEntries = weeklyEntries
         .filter(
@@ -332,7 +354,59 @@ function Dashboard() {
     dailyHoursMap.forEach((hours) => (totalWeeklyHours += hours));
 
     return { weeklyBalance: totalWeeklyHours - weeklyTarget };
-  }, [entries]);
+  }, [entries, holidays]);
+
+  const monthlySummary = useMemo(() => {
+    if (!entries) return { monthlyBalance: 0 };
+    const now = new Date();
+    const monthStart = startOfMonth(now);
+    const monthEnd = endOfMonth(now);
+
+    const monthlyEntries = entries.filter((entry) => {
+      if (!entry.timestamp) return false;
+      const entryDate = entry.timestamp.toDate();
+      return isWithinInterval(entryDate, { start: monthStart, end: monthEnd });
+    });
+
+    const dailyHoursMap = new Map<string, number>();
+    let monthlyTarget = 0;
+    const daysInMonth = eachDayOfInterval({ start: monthStart, end: monthEnd });
+
+    for (const day of daysInMonth) {
+      if (day > now) continue;
+      const dateStr = format(day, 'yyyy-MM-dd');
+      dailyHoursMap.set(dateStr, 0);
+      monthlyTarget += getRequiredHoursForDay(day);
+    }
+
+    dailyHoursMap.forEach((_, dateStr) => {
+      const dayEntries = monthlyEntries
+        .filter(
+          (e) => e.timestamp && format(e.timestamp.toDate(), 'yyyy-MM-dd') === dateStr
+        )
+        .sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
+
+      let dailyTotalMillis = 0;
+      let lastCheckIn: number | null = null;
+
+      for (const entry of dayEntries) {
+        if (entry.type === 'CHECK_IN') {
+          lastCheckIn = entry.timestamp.toMillis();
+        } else if (entry.type === 'CHECK_OUT' && lastCheckIn) {
+          dailyTotalMillis += entry.timestamp.toMillis() - lastCheckIn;
+          lastCheckIn = null;
+        }
+      }
+      if (dailyTotalMillis > 0) {
+        dailyHoursMap.set(dateStr, dailyTotalMillis / (1000 * 60 * 60));
+      }
+    });
+
+    let totalMonthlyHours = 0;
+    dailyHoursMap.forEach((hours) => (totalMonthlyHours += hours));
+
+    return { monthlyBalance: totalMonthlyHours - monthlyTarget };
+  }, [entries, holidays]);
 
   const latestCheckIn = useMemo(
     () =>
@@ -438,11 +512,20 @@ function Dashboard() {
       updatedData.reason = data.reason;
     }
     
-    // Instead of using a non-blocking update which doesn't exist for updates, we use updateDoc
     updateDoc(docRef, updatedData).catch(error => console.error("Error updating document:", error));
 
     setIsEditDialogOpen(false);
     setEditingEntry(null);
+  };
+
+  const handleAddLeaveDay = () => {
+    if (!leaveDate) return;
+    const dateStr = format(leaveDate, 'yyyy-MM-dd');
+    const holidayDocRef = doc(firestore, 'holidays', dateStr);
+    setDocumentNonBlocking(holidayDocRef, {
+      name: 'Leave Day',
+      date: dateStr,
+    }, { merge: true });
   };
 
   useEffect(() => {
@@ -608,13 +691,31 @@ function Dashboard() {
               <Card className="shadow-lg card-to-print">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
-                    <CalendarDays /> Weekly Balance
+                    <CalendarDays /> Balance Overview
                   </CardTitle>
                   <CardDescription>
-                    Your work hours for the current week.
+                    Your work hours balance.
                   </CardDescription>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-4">
+                  <div
+                    className={`flex flex-col items-center justify-center p-4 rounded-lg ${
+                      dailyBalance >= 0
+                        ? 'bg-green-100 dark:bg-green-900/30'
+                        : 'bg-red-100 dark:bg-red-900/30'
+                    }`}
+                  >
+                    <CardDescription>Daily Balance</CardDescription>
+                    <p
+                      className={`text-2xl font-bold ${
+                        dailyBalance >= 0
+                          ? 'text-green-600 dark:text-green-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {formatHours(dailyBalance)}
+                    </p>
+                  </div>
                   <div
                     className={`flex flex-col items-center justify-center p-4 rounded-lg ${
                       weeklySummary.weeklyBalance >= 0
@@ -622,9 +723,9 @@ function Dashboard() {
                         : 'bg-red-100 dark:bg-red-900/30'
                     }`}
                   >
-                    <CardDescription>Balance vs. Weekly Goal</CardDescription>
+                    <CardDescription>Weekly Balance</CardDescription>
                     <p
-                      className={`text-3xl font-bold ${
+                      className={`text-2xl font-bold ${
                         weeklySummary.weeklyBalance >= 0
                           ? 'text-green-600 dark:text-green-400'
                           : 'text-red-600 dark:text-red-400'
@@ -632,6 +733,77 @@ function Dashboard() {
                     >
                       {formatHours(weeklySummary.weeklyBalance)}
                     </p>
+                  </div>
+                  <div
+                    className={`flex flex-col items-center justify-center p-4 rounded-lg ${
+                      monthlySummary.monthlyBalance >= 0
+                        ? 'bg-green-100 dark:bg-green-900/30'
+                        : 'bg-red-100 dark:bg-red-900/30'
+                    }`}
+                  >
+                    <CardDescription>Monthly Balance</CardDescription>
+                    <p
+                      className={`text-2xl font-bold ${
+                        monthlySummary.monthlyBalance >= 0
+                          ? 'text-green-600 dark:text-green-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {formatHours(monthlySummary.monthlyBalance)}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="shadow-lg">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <CalendarPlus /> Holidays & Leave
+                  </CardTitle>
+                  <CardDescription>
+                    Manage non-working days.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-4">
+                    <div>
+                        <Label>Add Leave Day</Label>
+                        <div className="flex gap-2 mt-1">
+                           <Popover>
+                            <PopoverTrigger asChild>
+                              <Button
+                                variant={"outline"}
+                                className={cn(
+                                  "w-full justify-start text-left font-normal",
+                                  !leaveDate && "text-muted-foreground"
+                                )}
+                              >
+                                <CalendarDays className="mr-2 h-4 w-4" />
+                                {leaveDate ? format(leaveDate, "PPP") : <span>Pick a date</span>}
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent className="w-auto p-0">
+                              <Calendar
+                                mode="single"
+                                selected={leaveDate}
+                                onSelect={setLeaveDate}
+                                initialFocus
+                              />
+                            </PopoverContent>
+                          </Popover>
+                          <Button onClick={handleAddLeaveDay}><Plus className="h-4 w-4" /></Button>
+                        </div>
+                    </div>
+                    <div>
+                      <h4 className="font-medium mb-2">Upcoming Holidays/Leave</h4>
+                      <div className="space-y-2 max-h-32 overflow-y-auto">
+                        {holidaysData && holidaysData.length > 0 ? holidaysData.map(h => (
+                          <div key={h.id} className="text-sm p-2 bg-secondary rounded-md">
+                            {format(parseISO(h.date), 'MMMM d, yyyy')} - {h.name}
+                          </div>
+                        )) : <p className="text-sm text-muted-foreground">No upcoming holidays.</p>}
+                      </div>
+                    </div>
                   </div>
                 </CardContent>
               </Card>
