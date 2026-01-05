@@ -550,17 +550,23 @@ function Dashboard() {
 
   const chartData = useMemo(() => {
     const worked = totalHours;
+    const breaks = totalBreakHours;
     const remaining = Math.max(0, requiredHoursToday - totalHours);
     return [
       { type: "worked", value: worked, label: "Worked" },
+      { type: "breaks", value: breaks, label: "Breaks" },
       { type: "remaining", value: remaining, label: "Remaining" },
     ];
-  }, [totalHours, requiredHoursToday]);
+  }, [totalHours, totalBreakHours, requiredHoursToday]);
 
   const chartConfig: ChartConfig = useMemo(() => ({
     worked: {
       label: "Worked",
       color: "hsl(var(--chart-1))",
+    },
+    breaks: {
+      label: "Breaks",
+      color: "hsl(var(--chart-3))",
     },
     remaining: {
       label: "Remaining",
@@ -874,7 +880,7 @@ function Dashboard() {
                       </div>
                       <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                         <CardDescription>Total Break</CardDescription>
-                        <p className="text-3xl font-bold text-amber-500">
+                        <p className="text-3xl font-bold text-chart-3">
                            {formatHours(totalBreakHours)}
                         </p>
                       </div>
