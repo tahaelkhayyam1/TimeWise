@@ -1,8 +1,8 @@
 'use client';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { MessageSquareQuote } from 'lucide-react';
-import { useFirestore } from '@/firebase';
+import { useFirestore, useMemoFirebase } from '@/firebase';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection } from 'firebase/firestore';
 
@@ -13,7 +13,7 @@ interface Quote {
 
 export function QuoteCard() {
   const firestore = useFirestore();
-  const quotesRef = useMemo(() => collection(firestore, 'quotes'), [firestore]);
+  const quotesRef = useMemoFirebase(() => collection(firestore, 'quotes'), [firestore]);
   const { data: quotes, isLoading } = useCollection<Quote>(quotesRef);
   const [randomQuote, setRandomQuote] = useState<Quote | null>(null);
 
