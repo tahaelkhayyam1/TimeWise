@@ -164,6 +164,10 @@ function Dashboard() {
     return latestCheckIn.timestamp.toMillis() > latestCheckOut.timestamp.toMillis();
   }, [latestCheckIn, latestCheckOut]);
 
+  const endedDay = useMemo(() => {
+    return latestCheckOut?.reason === 'End of day';
+  }, [latestCheckOut]);
+
   useEffect(() => {
     if (isCheckedIn && latestCheckIn && latestCheckIn.timestamp) {
       setCheckInTime(latestCheckIn.timestamp.toDate());
@@ -254,7 +258,7 @@ function Dashboard() {
                       onClick={handleCheckIn}
                       className="w-full"
                       size="lg"
-                      disabled={!!latestCheckIn}
+                      disabled={endedDay}
                     >
                       <LogIn className="mr-2 h-4 w-4" /> Check In
                     </Button>
@@ -276,9 +280,9 @@ function Dashboard() {
                       Checked in at: {format(checkInTime, 'HH:mm')}
                     </p>
                   )}
-                  {latestCheckIn && !isCheckedIn && (
+                  {endedDay && !isCheckedIn && (
                      <p className="text-sm text-muted-foreground">
-                       You have already checked out for the day.
+                       You have ended your day.
                      </p>
                   )}
                 </CardContent>
@@ -319,7 +323,7 @@ function Dashboard() {
                   <Input
                     id="standardDay"
                     type="number"
-                    value={8}
+                    value={8.5}
                     readOnly
                     className="w-24 text-center text-lg font-bold"
                   />
