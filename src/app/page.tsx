@@ -8,7 +8,7 @@ import {
 import { initiateEmailSignIn } from '@/firebase/non-blocking-login';
 import {
   addDocumentNonBlocking,
-  setDocumentNonBlocking,
+  deleteDocumentNonBlocking,
 } from '@/firebase/non-blocking-updates';
 import {
   Card,
@@ -26,7 +26,7 @@ import {
   Trash2,
   FileDown,
   Printer,
-  UserPlus,
+  CalendarDays,
 } from 'lucide-react';
 import {
   collection,
@@ -36,9 +36,10 @@ import {
   query,
   where,
   orderBy,
+  deleteDoc,
 } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
-import { format, formatDuration, intervalToDuration } from 'date-fns';
+import { format, formatDuration, intervalToDuration, startOfWeek, endOfWeek, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
 import { useMemo, useState, useEffect } from 'react';
 import { Input } from '@/components/ui/input';
 import {
@@ -51,18 +52,11 @@ import {
 } from '@/components/ui/table';
 import Link from 'next/link';
 
-type TimeEntry = {
-  id: string;
-  start: Timestamp;
-  end: Timestamp;
-  duration: number; // in hours
-};
-
 export default function Home() {
   const { user, isUserLoading } = useUser();
 
   if (isUserLoading) {
-    return <div>Loading...</div>;
+    return <div className="min-h-screen bg-background flex items-center justify-center">Loading...</div>;
   }
 
   if (!user) {
@@ -82,7 +76,7 @@ function AuthPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
+    <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
       <Card className="w-full max-w-md shadow-2xl">
         <CardHeader className="text-center">
           <CardTitle className="text-3xl font-bold flex items-center justify-center gap-2">
@@ -127,6 +121,7 @@ function Dashboard() {
   const { user } = useUser();
   const [checkInTime, setCheckInTime] = useState<Date | null>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [standardDayHours, setStandardDayHours] = useState(8.5);
 
   const timeEntriesRef = useMemoFirebase(
     () =>
@@ -143,6 +138,85 @@ function Dashboard() {
     useCollection<any>(timeEntriesRef);
 
   const today = format(new Date(), 'yyyy-MM-dd');
+
+  const { totalHours, totalOvertime } = useMemo(() => {
+    if (!entries) return { totalHours: 0, totalOvertime: 0 };
+    const todayEntries = entries.filter(entry => entry.date === today && entry.timestamp);
+    if (todayEntries.length < 2) return { totalHours: 0, totalOvertime: 0 };
+
+    let dailyTotalMillis = 0;
+    const sortedEntries = todayEntries.sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
+
+    for (let i = 0; i < sortedEntries.length; i++) {
+        if (sortedEntries[i].type === 'CHECK_IN') {
+            const checkInTime = sortedEntries[i].timestamp.toMillis();
+            const nextCheckOut = sortedEntries.slice(i + 1).find(e => e.type === 'CHECK_OUT');
+            
+            if (nextCheckOut) {
+                const checkOutTime = nextCheckOut.timestamp.toMillis();
+                dailyTotalMillis += checkOutTime - checkInTime;
+            } else if (isCheckedIn) {
+                // If checked in but no checkout yet, calculate up to current time
+                dailyTotalMillis += new Date().getTime() - checkInTime;
+            }
+        }
+    }
+
+    const hours = dailyTotalMillis / (1000 * 60 * 60);
+    const overtime = Math.max(0, hours - standardDayHours);
+    return { totalHours: hours, totalOvertime: overtime };
+  }, [entries, today, standardDayHours, currentTime]);
+
+  const weeklySummary = useMemo(() => {
+    if (!entries) return { weeklyBalance: 0 };
+    
+    const now = new Date();
+    const weekStart = startOfWeek(now, { weekStartsOn: 1 });
+    const weekEnd = endOfWeek(now, { weekStartsOn: 1 });
+
+    const weeklyEntries = entries.filter(entry => {
+        if (!entry.timestamp) return false;
+        const entryDate = entry.timestamp.toDate();
+        return isWithinInterval(entryDate, { start: weekStart, end: weekEnd });
+    });
+
+    const dailyHoursMap = new Map<string, number>();
+
+    for (const entry of weeklyEntries) {
+        const dateStr = format(entry.timestamp.toDate(), 'yyyy-MM-dd');
+        if (!dailyHoursMap.has(dateStr)) {
+            dailyHoursMap.set(dateStr, 0);
+        }
+    }
+    
+    dailyHoursMap.forEach((_, dateStr) => {
+        const dayEntries = weeklyEntries.filter(e => e.timestamp && format(e.timestamp.toDate(), 'yyyy-MM-dd') === dateStr)
+            .sort((a,b) => a.timestamp.toMillis() - b.timestamp.toMillis());
+
+        let dailyTotalMillis = 0;
+        for (let i = 0; i < dayEntries.length; i++) {
+            if (dayEntries[i].type === 'CHECK_IN') {
+                const checkInTime = dayEntries[i].timestamp.toMillis();
+                const nextCheckOut = dayEntries.slice(i + 1).find(e => e.type === 'CHECK_OUT');
+                if (nextCheckOut) {
+                    dailyTotalMillis += nextCheckOut.timestamp.toMillis() - checkInTime;
+                }
+            }
+        }
+        if (dailyTotalMillis > 0) {
+            dailyHoursMap.set(dateStr, dailyTotalMillis / (1000 * 60 * 60));
+        }
+    });
+
+    let totalWeeklyHours = 0;
+    dailyHoursMap.forEach(hours => totalWeeklyHours += hours);
+
+    const weeklyTarget = standardDayHours * 5; // Assuming 5-day work week
+    return { weeklyBalance: totalWeeklyHours - weeklyTarget };
+
+  }, [entries, standardDayHours]);
+
+
   const latestCheckIn = useMemo(
     () =>
       entries?.find(
@@ -150,6 +224,7 @@ function Dashboard() {
       ),
     [entries, today]
   );
+  
   const latestCheckOut = useMemo(
     () =>
       entries?.find(
@@ -159,14 +234,16 @@ function Dashboard() {
   );
 
   const isCheckedIn = useMemo(() => {
-    if (!latestCheckIn) return false;
-    if (!latestCheckOut) return true;
-    return latestCheckIn.timestamp.toMillis() > latestCheckOut.timestamp.toMillis();
-  }, [latestCheckIn, latestCheckOut]);
+    if (!entries || entries.length === 0) return false;
+    const latestEntry = entries[0];
+    return latestEntry.type === 'CHECK_IN';
+  }, [entries]);
 
   const endedDay = useMemo(() => {
-    return latestCheckOut?.reason === 'End of day';
-  }, [latestCheckOut]);
+    if (!latestCheckOut) return false;
+    const latestEntryForToday = entries?.filter(e => e.date === today)[0];
+    return latestEntryForToday?.type === 'CHECK_OUT' && latestEntryForToday?.reason === 'End of day';
+  }, [entries, latestCheckOut, today]);
 
   useEffect(() => {
     if (isCheckedIn && latestCheckIn && latestCheckIn.timestamp) {
@@ -205,6 +282,12 @@ function Dashboard() {
     );
   };
 
+  const handleDeleteEntry = (entryId: string) => {
+    if (!user) return;
+    const docRef = doc(firestore, 'users', user.uid, 'time_entries', entryId);
+    deleteDocumentNonBlocking(docRef);
+  };
+
   useEffect(() => {
     const timer = setInterval(() => {
       setCurrentTime(new Date());
@@ -213,9 +296,11 @@ function Dashboard() {
   }, []);
 
   const formatHours = (hours: number) => {
-    const h = Math.floor(hours);
-    const m = Math.round((hours - h) * 60);
-    return `${h}h ${m}m`;
+    const sign = hours < 0 ? '-' : '';
+    const absHours = Math.abs(hours);
+    const h = Math.floor(absHours);
+    const m = Math.round((absHours - h) * 60);
+    return `${sign}${h}h ${m}m`;
   };
 
   return (
@@ -281,36 +366,56 @@ function Dashboard() {
                     </p>
                   )}
                   {endedDay && !isCheckedIn && (
-                     <p className="text-sm text-muted-foreground">
-                       You have ended your day.
+                     <p className="text-sm text-green-500">
+                       You have ended your day. Well done!
                      </p>
                   )}
                 </CardContent>
               </Card>
+              
+              <Card className="shadow-lg card-to-print">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <CalendarDays /> Weekly Balance
+                  </CardTitle>
+                  <CardDescription>
+                    Your work hours for the current week.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                    <div className={`flex flex-col items-center justify-center p-4 rounded-lg ${weeklySummary.weeklyBalance >= 0 ? 'bg-green-100 dark:bg-green-900/30' : 'bg-red-100 dark:bg-red-900/30'}`}>
+                      <CardDescription>Balance vs. Weekly Goal</CardDescription>
+                      <p className={`text-3xl font-bold ${weeklySummary.weeklyBalance >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                        {formatHours(weeklySummary.weeklyBalance)}
+                      </p>
+                    </div>
+                </CardContent>
+              </Card>
+
             </div>
           </div>
           <div className="lg:col-span-2 space-y-8" id="print-area">
             <h2 className="text-2xl font-bold hidden print-title">
-              Work Hours Report
+              Work Hours Report for {format(new Date(), 'eeee, MMM d')}
             </h2>
 
             <Card className="shadow-lg card-to-print">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <Briefcase /> Work Summary
+                  <Briefcase /> Todays Summary
                 </CardTitle>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-3 gap-6">
                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                   <CardDescription>Total Hours</CardDescription>
                   <p className="text-3xl font-bold text-primary">
-                    {formatHours(0)}
+                    {formatHours(totalHours)}
                   </p>
                 </div>
                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                   <CardDescription>Overtime</CardDescription>
                   <p className="text-3xl font-bold text-accent">
-                    {formatHours(0)}
+                    {formatHours(totalOvertime)}
                   </p>
                 </div>
                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg no-print">
@@ -323,8 +428,10 @@ function Dashboard() {
                   <Input
                     id="standardDay"
                     type="number"
-                    value={8.5}
-                    readOnly
+                    value={standardDayHours}
+                    onChange={(e) =>
+                      setStandardDayHours(parseFloat(e.target.value) || 0)
+                    }
                     className="w-24 text-center text-lg font-bold"
                   />
                 </div>
@@ -344,7 +451,7 @@ function Dashboard() {
                     <FileDown className="mr-2 h-4 w-4" />
                     Export CSV
                   </Button>
-                  <Button variant="outline" size="sm">
+                  <Button variant="outline" size="sm" onClick={() => window.print()}>
                     <Printer className="mr-2 h-4 w-4" />
                     Print
                   </Button>
@@ -373,7 +480,11 @@ function Dashboard() {
                       ) : entries && entries.length > 0 ? (
                         entries.map((entry) => (
                           <TableRow key={entry.id}>
-                            <TableCell>{entry.type}</TableCell>
+                            <TableCell>
+                               <span className={`px-2 py-1 rounded-full text-xs font-semibold ${entry.type === 'CHECK_IN' ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300' : 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300'}`}>
+                                {entry.type.replace('_', ' ')}
+                               </span>
+                            </TableCell>
                             <TableCell>
                               {entry.timestamp
                                 ? format(
@@ -388,6 +499,7 @@ function Dashboard() {
                                 variant="ghost"
                                 size="icon"
                                 aria-label="Delete entry"
+                                onClick={() => handleDeleteEntry(entry.id)}
                               >
                                 <Trash2 className="h-4 w-4 text-destructive" />
                               </Button>
@@ -412,3 +524,5 @@ function Dashboard() {
     </div>
   );
 }
+
+    
