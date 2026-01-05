@@ -1,0 +1,156 @@
+/**
+ * Core Philosophy: This ruleset enforces a strict user-ownership model for a time-tracking application.
+ * All user-generated data, such as time entries and daily summaries, is private and can only be
+ * accessed by the user who created it. There are no admin or manager roles defined at this level;
+ * privileged operations are expected to be handled by backend services (e.g., Cloud Functions)
+ * using the Admin SDK, which bypasses these rules.
+ *
+ * Data Structure: The data is hierarchically organized under the `/users/{userId}` path. Each user's
+ * time entries and calculated daily summaries are stored in subcollections within their own document
+ * tree. This structure is fundamental to the security model, as it allows for simple and performant
+ * path-based authorization.
+ *
+ * Key Security Decisions:
+ * - User Isolation: A user can NEVER access another user's data. All rules are scoped to the
+ *   authenticated user's UID.
+ * - User Listing Disabled: Listing the top-level `/users` collection is explicitly forbidden to
+ *   protect user privacy and prevent enumeration attacks.
+ * - Server-Side Calculations: The `/daily_summaries` collection is read-only for clients. This enforces
+ *   the requirement that all calculations are performed exclusively by a trusted backend process,
+ *   ensuring data integrity and consistency.
+ * - Global Settings: The `/settings` collection is readable by any authenticated user but is not
+ *   writable by any client, protecting system-wide configuration.
+ *
+ * Denormalization for Authorization: The rules rely on the `/users/{userId}` path structure to enforce
+ * ownership, which is a form of denormalization. This avoids the need for costly and slow `get()` calls
+ * to check ownership on related documents. On document creation, rules validate that an internal `userId`
+ * or `id` field matches the `userId` from the path, ensuring a permanent and immutable link to the owner.
+ *
+ * Structural Segregation: User-specific data (`time_entries`, `daily_summaries`) is segregated into
+ * user-owned subcollections. Publicly readable configuration data is stored in a separate top-level
+ * `/settings` collection. This clean separation simplifies rules and improves query performance.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper Functions
+    // =================================
+
+    /**
+     * Checks if a user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Checks if the currently authenticated user's UID matches the provided userId.
+     * This is the primary function for enforcing data ownership.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * Checks for ownership on an existing document.
+     * Used for update and delete operations to ensure the document exists before modification.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * Validates that the 'id' field of a new user document matches the document's ID (which is the user's UID).
+     * This ensures relational integrity between the auth system and the database record.
+     */
+    function hasMatchingDocumentId(userId) {
+      return request.resource.data.id == userId;
+    }
+
+    /**
+     * Enforces immutability of the 'id' field on a user document during an update.
+     */
+    function isDocumentIdImmutable() {
+      return request.resource.data.id == resource.data.id;
+    }
+
+    /**
+     * Validates that the 'userId' field of a new subcollection document (e.g., a time entry)
+     * matches the owner's UID from the path.
+     */
+    function hasMatchingOwnerId(userId) {
+      return request.resource.data.userId == userId;
+    }
+    
+    /**
+     * Enforces immutability of the 'userId' field on a subcollection document during an update.
+     */
+    function isOwnerIdImmutable() {
+      return request.resource.data.userId == resource.data.userId;
+    }
+
+    // Collection Rules
+    // =================================
+
+    /**
+     * @description Manages user profile documents.
+     * @path /users/{userId}
+     * @allow (create) An unauthenticated user can sign up, creating their own user document.
+     * @allow (get, update) An authenticated user can read or update their own profile.
+     * @deny (list) No user can list all user profiles in the database.
+     * @deny (get) A user cannot get another user's profile.
+     * @principle Restricts access to a user's own data tree and enforces self-creation.
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && hasMatchingDocumentId(userId);
+      allow update: if isExistingOwner(userId) && isDocumentIdImmutable();
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Manages a user's time entries (check-ins and check-outs).
+     * @path /users/{userId}/time_entries/{timeEntryId}
+     * @allow (create, get, list, update, delete) An authenticated user can fully manage their own time entries.
+     * @deny (create) A user cannot create a time entry for another user.
+     * @deny (get) A user cannot read a time entry belonging to another user.
+     * @principle Enforces document ownership for all operations within a user's private subcollection.
+     */
+    match /users/{userId}/time_entries/{timeEntryId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && hasMatchingOwnerId(userId);
+      allow update: if isExistingOwner(userId) && isOwnerIdImmutable();
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Manages server-calculated daily summaries for a user. These are read-only for clients.
+     * @path /users/{userId}/daily_summaries/{dailySummaryId}
+     * @allow (get, list) A user can read their own daily summaries.
+     * @deny (create, update, delete) No client can write to this collection; it is managed by the backend.
+     * @principle Protects data integrity by making server-generated data read-only on the client.
+     */
+    match /users/{userId}/daily_summaries/{dailySummaryId} {
+      allow get, list: if isOwner(userId);
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    /**
+     * @description Manages global, read-only application settings.
+     * @path /settings/{settingId}
+     * @allow (get, list) Any authenticated user can read the application settings.
+     * @deny (create, update, delete) No client can modify settings; they are managed by administrators via the console or a backend service.
+     * @principle Provides public read access for configuration data while preventing all client-side writes.
+     */
+    match /settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

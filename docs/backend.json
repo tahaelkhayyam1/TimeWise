@@ -1,0 +1,218 @@
+{
+  "entities": {
+    "User": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "User",
+      "type": "object",
+      "description": "Represents an employee profile.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the user entity."
+        },
+        "name": {
+          "type": "string",
+          "description": "The user's full name."
+        },
+        "email": {
+          "type": "string",
+          "description": "The user's email address.",
+          "format": "email"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "email"
+      ]
+    },
+    "TimeEntry": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "TimeEntry",
+      "type": "object",
+      "description": "Represents a single time entry (check-in or check-out).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the time entry."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Reference to User. (Relationship: User 1:N TimeEntry)"
+        },
+        "date": {
+          "type": "string",
+          "description": "The date of the time entry (YYYY-MM-DD)."
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "The timestamp of the time entry (ISO 8601 format).",
+          "format": "date-time"
+        },
+        "type": {
+          "type": "string",
+          "description": "The type of time entry (CHECK_IN or CHECK_OUT)."
+        },
+        "reason": {
+          "type": "string",
+          "description": "The reason for the check-out (e.g., Short break, Lunch break, End of day). Only applicable for CHECK_OUT entries."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "date",
+        "timestamp",
+        "type"
+      ]
+    },
+    "DailySummary": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "DailySummary",
+      "type": "object",
+      "description": "Represents a daily summary of worked hours for a user.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the daily summary."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Reference to User. (Relationship: User 1:N DailySummary)"
+        },
+        "date": {
+          "type": "string",
+          "description": "The date of the summary (YYYY-MM-DD)."
+        },
+        "totalWorkedHours": {
+          "type": "number",
+          "description": "The total worked hours for the day."
+        },
+        "missingHours": {
+          "type": "number",
+          "description": "The number of missing hours for the day."
+        },
+        "extraHours": {
+          "type": "number",
+          "description": "The number of extra hours worked for the day."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "date",
+        "totalWorkedHours",
+        "missingHours",
+        "extraHours"
+      ]
+    },
+    "Setting": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Setting",
+      "type": "object",
+      "description": "Represents a global configuration setting.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the setting."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of the setting."
+        },
+        "value": {
+          "type": "string",
+          "description": "The value of the setting."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "value"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}",
+        "definition": {
+          "entityName": "User",
+          "schema": {
+            "$ref": "#/backend/entities/User"
+          },
+          "description": "Stores user profile information. Path-based ownership simplifies security rules.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier for the user."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/time_entries/{timeEntryId}",
+        "definition": {
+          "entityName": "TimeEntry",
+          "schema": {
+            "$ref": "#/backend/entities/TimeEntry"
+          },
+          "description": "Stores time entries (check-ins and check-outs) for each user. Path-based ownership ensures only the user can access their own time entries.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier for the user."
+            },
+            {
+              "name": "timeEntryId",
+              "description": "The unique identifier for the time entry."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/daily_summaries/{dailySummaryId}",
+        "definition": {
+          "entityName": "DailySummary",
+          "schema": {
+            "$ref": "#/backend/entities/DailySummary"
+          },
+          "description": "Stores daily summaries of worked hours for each user. Path-based ownership ensures only the user can access their own daily summaries.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier for the user."
+            },
+            {
+              "name": "dailySummaryId",
+              "description": "The unique identifier for the daily summary."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/settings/{settingId}",
+        "definition": {
+          "entityName": "Setting",
+          "schema": {
+            "$ref": "#/backend/entities/Setting"
+          },
+          "description": "Stores global configuration settings.",
+          "params": [
+            {
+              "name": "settingId",
+              "description": "The unique identifier for the setting."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "This Firestore structure is designed for a time-tracking system, prioritizing security, scalability, and maintainability. It leverages path-based ownership and structural segregation to simplify security rules and ensure authorization independence. The structure avoids `get()` calls in security rules by storing each user's data under their respective userId. The `time_entries` collection is designed such that documents are stored inside collections named after the user's id for ease of authorization and to avoid the need to scan an entire collection for time entries belonging to a specific user. Similarly, the `daily_summaries` collection utilizes the same pattern to ensure authorization independence. The structure supports the required QAPs by segregating data based on ownership (users) and function (time entries, daily summaries, settings)."
+  }
+}
