@@ -28,16 +28,16 @@ export function QuoteCard() {
     <Card className="shadow-lg">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <MessageSquareQuote /> Quote of the Day
+          <MessageSquareQuote /> دعاء اليوم
         </CardTitle>
       </CardHeader>
       <CardContent className="text-center">
         {isLoading ? (
           <p className="text-muted-foreground">Loading quote...</p>
         ) : randomQuote ? (
-          <div>
-            <p className="text-lg italic">"{randomQuote.text}"</p>
-            <p className="mt-2 text-right text-sm font-medium text-primary">
+          <div dir="rtl" className="font-quran">
+            <p className="text-2xl leading-relaxed">"{randomQuote.text}"</p>
+            <p className="mt-4 text-left text-sm font-medium text-primary">
               - {randomQuote.author}
             </p>
           </div>
