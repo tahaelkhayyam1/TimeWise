@@ -26,7 +26,7 @@ import {
   Plus,
   Pencil,
   CalendarPlus,
-  Future,
+  Coffee,
 } from 'lucide-react';
 import {
   collection,
@@ -261,32 +261,40 @@ function Dashboard() {
 
   const today = format(new Date(), 'yyyy-MM-dd');
 
-  const { totalHours, dailyBalance } = useMemo(() => {
-    if (!entries) return { totalHours: 0, dailyBalance: 0 };
+  const { totalHours, dailyBalance, totalBreakHours } = useMemo(() => {
+    if (!entries) return { totalHours: 0, dailyBalance: 0, totalBreakHours: 0 };
     const todayEntries = entries
       .filter((entry) => entry.date === today && entry.timestamp)
       .sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
 
     let workIntervals: { start: number; end: number }[] = [];
     let lastCheckIn: number | null = null;
-    let isCurrentlyCheckedIn = false;
+
+    let totalBreakMillis = 0;
+    let lastCheckOutTime: number | null = null;
+
 
     for (const entry of todayEntries) {
       if (entry.type === 'CHECK_IN') {
+        if (lastCheckOutTime) {
+          totalBreakMillis += entry.timestamp.toMillis() - lastCheckOutTime;
+          lastCheckOutTime = null;
+        }
         lastCheckIn = entry.timestamp.toMillis();
-        isCurrentlyCheckedIn = true;
       } else if (entry.type === 'CHECK_OUT' && lastCheckIn) {
         workIntervals.push({
           start: lastCheckIn,
           end: entry.timestamp.toMillis(),
         });
         lastCheckIn = null;
-        isCurrentlyCheckedIn = false;
+        if(entry.reason !== 'End of day') {
+            lastCheckOutTime = entry.timestamp.toMillis();
+        }
       }
     }
-
+    
     // If user is currently checked in, calculate work up to now.
-    if (isCurrentlyCheckedIn && lastCheckIn) {
+    if (lastCheckIn) {
       workIntervals.push({ start: lastCheckIn, end: new Date().getTime() });
     }
 
@@ -295,17 +303,13 @@ function Dashboard() {
       0
     );
 
-    let breakMillis = 0;
-    for (let i = 0; i < workIntervals.length - 1; i++) {
-      breakMillis += workIntervals[i + 1].start - workIntervals[i].end;
-    }
-
-    const netWorkMillis = totalWorkMillis; // Breaks are intervals between check-in/out pairs
-    const hours = netWorkMillis / (1000 * 60 * 60);
-
+    const hours = totalWorkMillis / (1000 * 60 * 60);
+    const breakHours = totalBreakMillis / (1000 * 60 * 60);
     const balance = hours - requiredHoursToday;
-    return { totalHours: hours, dailyBalance: balance };
+
+    return { totalHours: hours, dailyBalance: balance, totalBreakHours: breakHours };
   }, [entries, today, requiredHoursToday, currentTime]);
+
 
   const monthlySummary = useMemo(() => {
     if (!entries) return { monthlyBalance: 0 };
@@ -808,14 +812,20 @@ function Dashboard() {
             <Card className="shadow-lg card-to-print">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <Briefcase /> Todays Summary
+                  <Briefcase /> Today's Summary
                 </CardTitle>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                   <CardDescription>Total Hours</CardDescription>
                   <p className="text-3xl font-bold text-primary">
                     {formatHours(totalHours)}
+                  </p>
+                </div>
+                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
+                  <CardDescription>Total Break Time</CardDescription>
+                  <p className="text-3xl font-bold text-amber-500">
+                    {formatHours(totalBreakHours)}
                   </p>
                 </div>
                 <div
