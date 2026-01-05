@@ -1,19 +1,46 @@
-
-"use client";
-
-import { useState, useMemo, useEffect } from "react";
-import { format, formatDuration, intervalToDuration } from "date-fns";
-import { Clock, LogIn, LogOut, Trash2, FileDown, Printer, Briefcase } from "lucide-react";
-
-import { Button } from "@/components/ui/button";
+'use client';
+import {
+  useUser,
+  useAuth,
+  useFirestore,
+  useMemoFirebase,
+} from '@/firebase';
+import { initiateEmailSignIn } from '@/firebase/non-blocking-login';
+import {
+  addDocumentNonBlocking,
+  setDocumentNonBlocking,
+} from '@/firebase/non-blocking-updates';
 import {
   Card,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
-  CardDescription,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+} from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import {
+  LogIn,
+  LogOut,
+  Clock,
+  Briefcase,
+  Trash2,
+  FileDown,
+  Printer,
+  UserPlus,
+} from 'lucide-react';
+import {
+  collection,
+  doc,
+  serverTimestamp,
+  Timestamp,
+  query,
+  where,
+  orderBy,
+} from 'firebase/firestore';
+import { useCollection } from '@/firebase/firestore/use-collection';
+import { format, formatDuration, intervalToDuration } from 'date-fns';
+import { useMemo, useState, useEffect } from 'react';
+import { Input } from '@/components/ui/input';
 import {
   Table,
   TableBody,
@@ -21,75 +48,158 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
-import { useToast } from "@/hooks/use-toast";
+} from '@/components/ui/table';
+import Link from 'next/link';
 
 type TimeEntry = {
   id: string;
-  start: Date;
-  end: Date;
+  start: Timestamp;
+  end: Timestamp;
   duration: number; // in hours
 };
 
 export default function Home() {
-  const { toast } = useToast();
-  const [entries, setEntries] = useState<TimeEntry[]>([]);
-  const [standardDayHours, setStandardDayHours] = useState(8);
+  const { user, isUserLoading } = useUser();
+
+  if (isUserLoading) {
+    return <div>Loading...</div>;
+  }
+
+  if (!user) {
+    return <AuthPage />;
+  }
+
+  return <Dashboard />;
+}
+
+function AuthPage() {
+  const auth = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+
+  const handleLogin = () => {
+    initiateEmailSignIn(auth, email, password);
+  };
+
+  return (
+    <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
+      <Card className="w-full max-w-md shadow-2xl">
+        <CardHeader className="text-center">
+          <CardTitle className="text-3xl font-bold flex items-center justify-center gap-2">
+            <Clock className="w-8 h-8 text-primary" />
+            Time Tracker
+          </CardTitle>
+          <CardDescription>
+            Sign in to your account to track your work hours
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Input
+            type="email"
+            placeholder="Email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <Input
+            type="password"
+            placeholder="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button onClick={handleLogin} className="w-full">
+            <LogIn className="mr-2 h-4 w-4" /> Sign In
+          </Button>
+          <div className="text-center text-sm text-muted-foreground">
+            Don't have an account?{' '}
+            <Link href="/register" className="text-primary hover:underline">
+              Register now
+            </Link>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function Dashboard() {
+  const auth = useAuth();
+  const firestore = useFirestore();
+  const { user } = useUser();
   const [checkInTime, setCheckInTime] = useState<Date | null>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
 
-  useEffect(() => {
-    try {
-      const savedEntries = localStorage.getItem("work-hours-entries");
-      if (savedEntries) {
-        const parsed = JSON.parse(savedEntries) as { id: string, start: string, end: string, duration: number }[];
-        setEntries(parsed.map(e => ({ ...e, start: new Date(e.start), end: new Date(e.end) })));
-      }
-      const savedStandardHours = localStorage.getItem("work-hours-standard");
-      if (savedStandardHours) {
-        setStandardDayHours(parseFloat(savedStandardHours));
-      }
-      const savedCheckInTime = localStorage.getItem("work-hours-check-in");
-      if (savedCheckInTime) {
-        setCheckInTime(new Date(savedCheckInTime));
-      }
-    } catch (error) {
-      console.error("Failed to load data from local storage", error);
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Could not load saved data.",
-      });
-    }
-  }, [toast]);
+  const timeEntriesRef = useMemoFirebase(
+    () =>
+      user
+        ? query(
+            collection(firestore, 'users', user.uid, 'time_entries'),
+            orderBy('timestamp', 'desc')
+          )
+        : null,
+    [firestore, user]
+  );
+
+  const { data: entries, isLoading: entriesLoading } =
+    useCollection<any>(timeEntriesRef);
+
+  const today = format(new Date(), 'yyyy-MM-dd');
+  const latestCheckIn = useMemo(
+    () =>
+      entries?.find(
+        (entry) => entry.type === 'CHECK_IN' && entry.date === today
+      ),
+    [entries, today]
+  );
+  const latestCheckOut = useMemo(
+    () =>
+      entries?.find(
+        (entry) => entry.type === 'CHECK_OUT' && entry.date === today
+      ),
+    [entries, today]
+  );
+
+  const isCheckedIn = useMemo(() => {
+    if (!latestCheckIn) return false;
+    if (!latestCheckOut) return true;
+    return latestCheckIn.timestamp.toMillis() > latestCheckOut.timestamp.toMillis();
+  }, [latestCheckIn, latestCheckOut]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("work-hours-entries", JSON.stringify(entries));
-    } catch (error) {
-       console.error("Failed to save entries to local storage", error);
+    if (isCheckedIn && latestCheckIn) {
+      setCheckInTime(latestCheckIn.timestamp.toDate());
+    } else {
+      setCheckInTime(null);
     }
-  }, [entries]);
+  }, [isCheckedIn, latestCheckIn]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem("work-hours-standard", standardDayHours.toString());
-    } catch (error) {
-      console.error("Failed to save standard hours to local storage", error);
-    }
-  }, [standardDayHours]);
-  
-  useEffect(() => {
-    try {
-      if (checkInTime) {
-        localStorage.setItem("work-hours-check-in", checkInTime.toISOString());
-      } else {
-        localStorage.removeItem("work-hours-check-in");
+
+  const handleCheckIn = () => {
+    if (!user) return;
+    const now = new Date();
+    addDocumentNonBlocking(
+      collection(firestore, 'users', user.uid, 'time_entries'),
+      {
+        userId: user.uid,
+        date: format(now, 'yyyy-MM-dd'),
+        timestamp: serverTimestamp(),
+        type: 'CHECK_IN',
       }
-    } catch (error) {
-      console.error("Failed to save check-in time to local storage", error);
-    }
-  }, [checkInTime]);
+    );
+  };
+
+  const handleCheckOut = (reason: string) => {
+    if (!user) return;
+    addDocumentNonBlocking(
+      collection(firestore, 'users', user.uid, 'time_entries'),
+      {
+        userId: user.uid,
+        date: format(new Date(), 'yyyy-MM-dd'),
+        timestamp: serverTimestamp(),
+        type: 'CHECK_OUT',
+        reason: reason,
+      }
+    );
+  };
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -97,96 +207,6 @@ export default function Home() {
     }, 1000);
     return () => clearInterval(timer);
   }, []);
-
-  const { totalHours, totalOvertime } = useMemo(() => {
-    const total = entries.reduce((acc, entry) => acc + entry.duration, 0);
-
-    const entriesByDay = entries.reduce((acc, entry) => {
-      const day = format(entry.start, "yyyy-MM-dd");
-      if (!acc[day]) {
-        acc[day] = [];
-      }
-      acc[day].push(entry);
-      return acc;
-    }, {} as Record<string, TimeEntry[]>);
-
-    const overtime = Object.values(entriesByDay)
-      .map((dayEntries) => {
-        const totalDayHours = dayEntries.reduce((sum, entry) => sum + entry.duration, 0);
-        return Math.max(0, totalDayHours - standardDayHours);
-      })
-      .reduce((sum, ot) => sum + ot, 0);
-
-    return { totalHours: total, totalOvertime: overtime };
-  }, [entries, standardDayHours]);
-
-  const handleCheckIn = () => {
-    const now = new Date();
-    setCheckInTime(now);
-    toast({
-      title: "Checked In",
-      description: `Your work session started at ${format(now, "HH:mm")}.`,
-    });
-  };
-
-  const handleCheckOut = () => {
-    if (!checkInTime) return;
-
-    const endTime = new Date();
-    const duration = (endTime.getTime() - checkInTime.getTime()) / (1000 * 60 * 60);
-
-    const newEntry: TimeEntry = {
-      id: crypto.randomUUID(),
-      start: checkInTime,
-      end: endTime,
-      duration,
-    };
-
-    setEntries((prev) => [...prev, newEntry].sort((a,b) => b.start.getTime() - a.start.getTime()));
-    setCheckInTime(null);
-    toast({
-      title: "Checked Out",
-      description: "Your work hours have been logged successfully.",
-    });
-  };
-
-  const deleteEntry = (id: string) => {
-    setEntries((prev) => prev.filter((entry) => entry.id !== id));
-    toast({
-      variant: "destructive",
-      title: "Entry Removed",
-      description: "The selected work hour entry has been deleted.",
-    });
-  };
-
-  const handleExportCSV = () => {
-    const headers = ["Start Time", "End Time", "Duration (Formatted)"];
-    const rows = entries.map((e) => {
-      const durationFormatted = formatDuration(
-        intervalToDuration({ start: e.start, end: e.end })
-      );
-      return [
-        format(e.start, "yyyy-MM-dd HH:mm"),
-        format(e.end, "yyyy-MM-dd HH:mm"),
-        `"${durationFormatted}"`,
-      ].join(",");
-    });
-
-    const csvContent =
-      "data:text/csv;charset=utf-8," + [headers.join(","), ...rows].join("\n");
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", "work_hours_report.csv");
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-  
-  const handlePrint = () => {
-    window.print();
-  };
 
   const formatHours = (hours: number) => {
     const h = Math.floor(hours);
@@ -196,42 +216,69 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <main className="container mx-auto p-4 sm:p-6 md:p-8">
-        <header className="flex items-center gap-4 mb-8">
-          <Clock className="w-10 h-10 text-primary" />
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
-            Work Hours Calculator
-          </h1>
-        </header>
+      <header className="bg-card border-b">
+        <div className="container mx-auto p-4 flex justify-between items-center">
+          <div className="flex items-center gap-4">
+            <Clock className="w-8 h-8 text-primary" />
+            <h1 className="text-2xl font-bold text-foreground">
+              Work Hours Calculator
+            </h1>
+          </div>
+          <Button variant="outline" onClick={() => auth.signOut()}>
+            <LogOut className="mr-2 h-4 w-4" /> Logout
+          </Button>
+        </div>
+      </header>
 
+      <main className="container mx-auto p-4 sm:p-6 md:p-8">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <div className="lg:col-span-1">
-            <div className="lg:sticky lg:top-8">
+            <div className="lg:sticky lg:top-8 space-y-8">
               <Card className="shadow-lg">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <Clock /> Time Tracker
                   </CardTitle>
                   <CardDescription>
-                    {checkInTime ? "You are currently checked in." : "Click Check In to start your session."}
+                    {isCheckedIn
+                      ? 'You are currently checked in.'
+                      : 'Click Check In to start your session.'}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col items-center justify-center gap-4">
                   <div className="text-5xl font-bold font-mono">
-                    {format(currentTime, "HH:mm:ss")}
+                    {format(currentTime, 'HH:mm:ss')}
                   </div>
-                  {checkInTime ? (
-                    <Button onClick={handleCheckOut} className="w-full" size="lg" variant="destructive">
-                      <LogOut className="mr-2 h-4 w-4" /> Check Out
-                    </Button>
-                  ) : (
-                    <Button onClick={handleCheckIn} className="w-full" size="lg">
+                  {!isCheckedIn ? (
+                    <Button
+                      onClick={handleCheckIn}
+                      className="w-full"
+                      size="lg"
+                      disabled={!!latestCheckIn}
+                    >
                       <LogIn className="mr-2 h-4 w-4" /> Check In
                     </Button>
+                  ) : (
+                    <div className="w-full space-y-2">
+                       <Button onClick={() => handleCheckOut('Short break')} className="w-full" size="lg" variant="outline">
+                        Short Break
+                      </Button>
+                       <Button onClick={() => handleCheckOut('Lunch break')} className="w-full" size="lg" variant="outline">
+                        Lunch Break
+                      </Button>
+                      <Button onClick={() => handleCheckOut('End of day')} className="w-full" size="lg" variant="destructive">
+                        <LogOut className="mr-2 h-4 w-4" /> End of Day
+                      </Button>
+                    </div>
                   )}
                   {checkInTime && (
+                    <p className="text-sm text-muted-foreground">
+                      Checked in at: {format(checkInTime, 'HH:mm')}
+                    </p>
+                  )}
+                  {latestCheckIn && !isCheckedIn && (
                      <p className="text-sm text-muted-foreground">
-                       Checked in at: {format(checkInTime, "HH:mm")}
+                       You have already checked out for the day.
                      </p>
                   )}
                 </CardContent>
@@ -239,7 +286,9 @@ export default function Home() {
             </div>
           </div>
           <div className="lg:col-span-2 space-y-8" id="print-area">
-            <h2 className="text-2xl font-bold hidden print-title">Work Hours Report</h2>
+            <h2 className="text-2xl font-bold hidden print-title">
+              Work Hours Report
+            </h2>
 
             <Card className="shadow-lg card-to-print">
               <CardHeader>
@@ -251,26 +300,27 @@ export default function Home() {
                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                   <CardDescription>Total Hours</CardDescription>
                   <p className="text-3xl font-bold text-primary">
-                    {formatHours(totalHours)}
+                    {formatHours(0)}
                   </p>
                 </div>
                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                   <CardDescription>Overtime</CardDescription>
                   <p className="text-3xl font-bold text-accent">
-                    {formatHours(totalOvertime)}
+                    {formatHours(0)}
                   </p>
                 </div>
                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg no-print">
-                  <label htmlFor="standardDay" className="text-sm text-muted-foreground mb-2">
+                  <label
+                    htmlFor="standardDay"
+                    className="text-sm text-muted-foreground mb-2"
+                  >
                     Standard Daily Hours
                   </label>
                   <Input
                     id="standardDay"
                     type="number"
-                    value={standardDayHours}
-                    onChange={(e) =>
-                      setStandardDayHours(parseFloat(e.target.value) || 0)
-                    }
+                    value={8}
+                    readOnly
                     className="w-24 text-center text-lg font-bold"
                   />
                 </div>
@@ -286,11 +336,11 @@ export default function Home() {
                   </CardDescription>
                 </div>
                 <div className="flex gap-2 no-print">
-                  <Button variant="outline" size="sm" onClick={handleExportCSV}>
+                  <Button variant="outline" size="sm">
                     <FileDown className="mr-2 h-4 w-4" />
                     Export CSV
                   </Button>
-                  <Button variant="outline" size="sm" onClick={handlePrint}>
+                  <Button variant="outline" size="sm">
                     <Printer className="mr-2 h-4 w-4" />
                     Print
                   </Button>
@@ -301,26 +351,36 @@ export default function Home() {
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Start Time</TableHead>
-                        <TableHead>End Time</TableHead>
-                        <TableHead>Duration</TableHead>
-                        <TableHead className="text-right no-print">Actions</TableHead>
+                        <TableHead>Type</TableHead>
+                        <TableHead>Time</TableHead>
+                        <TableHead>Reason</TableHead>
+                        <TableHead className="text-right no-print">
+                          Actions
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {entries.length > 0 ? (
+                      {entriesLoading ? (
+                        <TableRow>
+                          <TableCell colSpan={4} className="text-center h-24">
+                            Loading entries...
+                          </TableCell>
+                        </TableRow>
+                      ) : entries && entries.length > 0 ? (
                         entries.map((entry) => (
                           <TableRow key={entry.id}>
-                            <TableCell>{format(entry.start, "MMM d, yyyy HH:mm")}</TableCell>
-                            <TableCell>{format(entry.end, "MMM d, yyyy HH:mm")}</TableCell>
+                            <TableCell>{entry.type}</TableCell>
                             <TableCell>
-                              {formatHours(entry.duration)}
+                              {format(
+                                entry.timestamp.toDate(),
+                                'MMM d, yyyy HH:mm'
+                              )}
                             </TableCell>
+                            <TableCell>{entry.reason || 'N/A'}</TableCell>
                             <TableCell className="text-right no-print">
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                onClick={() => deleteEntry(entry.id)}
                                 aria-label="Delete entry"
                               >
                                 <Trash2 className="h-4 w-4 text-destructive" />
@@ -346,5 +406,3 @@ export default function Home() {
     </div>
   );
 }
-
-    
