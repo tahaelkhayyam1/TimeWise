@@ -146,14 +146,14 @@ function Dashboard() {
   const latestCheckIn = useMemo(
     () =>
       entries?.find(
-        (entry) => entry.type === 'CHECK_IN' && entry.date === today
+        (entry) => entry.type === 'CHECK_IN' && entry.date === today && entry.timestamp
       ),
     [entries, today]
   );
   const latestCheckOut = useMemo(
     () =>
       entries?.find(
-        (entry) => entry.type === 'CHECK_OUT' && entry.date === today
+        (entry) => entry.type === 'CHECK_OUT' && entry.date === today && entry.timestamp
       ),
     [entries, today]
   );
@@ -165,7 +165,7 @@ function Dashboard() {
   }, [latestCheckIn, latestCheckOut]);
 
   useEffect(() => {
-    if (isCheckedIn && latestCheckIn) {
+    if (isCheckedIn && latestCheckIn && latestCheckIn.timestamp) {
       setCheckInTime(latestCheckIn.timestamp.toDate());
     } else {
       setCheckInTime(null);
@@ -371,10 +371,12 @@ function Dashboard() {
                           <TableRow key={entry.id}>
                             <TableCell>{entry.type}</TableCell>
                             <TableCell>
-                              {format(
-                                entry.timestamp.toDate(),
-                                'MMM d, yyyy HH:mm'
-                              )}
+                              {entry.timestamp
+                                ? format(
+                                    entry.timestamp.toDate(),
+                                    'MMM d, yyyy HH:mm'
+                                  )
+                                : 'Pending...'}
                             </TableCell>
                             <TableCell>{entry.reason || 'N/A'}</TableCell>
                             <TableCell className="text-right no-print">
