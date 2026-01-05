@@ -39,7 +39,7 @@ import {
   deleteDoc,
 } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
-import { format, formatDuration, intervalToDuration, startOfWeek, endOfWeek, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
+import { format, formatDuration, intervalToDuration, startOfWeek, endOfWeek, isWithinInterval, startOfDay, endOfDay, getDay } from 'date-fns';
 import { useMemo, useState, useEffect } from 'react';
 import { Input } from '@/components/ui/input';
 import {
@@ -121,7 +121,19 @@ function Dashboard() {
   const { user } = useUser();
   const [checkInTime, setCheckInTime] = useState<Date | null>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [standardDayHours, setStandardDayHours] = useState(8.5);
+
+  const getRequiredHoursForDay = (date: Date) => {
+    const dayOfWeek = getDay(date); // Sunday is 0, Monday is 1
+    if (dayOfWeek >= 1 && dayOfWeek <= 4) { // Monday to Thursday
+      return 8.5;
+    }
+    if (dayOfWeek === 5) { // Friday
+      return 7.5;
+    }
+    return 0; // Weekend
+  };
+
+  const requiredHoursToday = useMemo(() => getRequiredHoursForDay(new Date()), [currentTime]);
 
   const timeEntriesRef = useMemoFirebase(
     () =>
@@ -139,36 +151,47 @@ function Dashboard() {
 
   const today = format(new Date(), 'yyyy-MM-dd');
 
-  const { totalHours, totalOvertime } = useMemo(() => {
-    if (!entries) return { totalHours: 0, totalOvertime: 0 };
-    const todayEntries = entries.filter(entry => entry.date === today && entry.timestamp);
-    if (todayEntries.length < 2) return { totalHours: 0, totalOvertime: 0 };
+  const { totalHours, dailyBalance } = useMemo(() => {
+    if (!entries) return { totalHours: 0, dailyBalance: 0 };
+    const todayEntries = entries.filter(entry => entry.date === today && entry.timestamp)
+        .sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
 
-    let dailyTotalMillis = 0;
-    const sortedEntries = todayEntries.sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
+    let workIntervals: { start: number, end: number }[] = [];
+    let lastCheckIn: number | null = null;
+    let isCurrentlyCheckedIn = false;
 
-    for (let i = 0; i < sortedEntries.length; i++) {
-        if (sortedEntries[i].type === 'CHECK_IN') {
-            const checkInTime = sortedEntries[i].timestamp.toMillis();
-            const nextCheckOut = sortedEntries.slice(i + 1).find(e => e.type === 'CHECK_OUT');
-            
-            if (nextCheckOut) {
-                const checkOutTime = nextCheckOut.timestamp.toMillis();
-                dailyTotalMillis += checkOutTime - checkInTime;
-            } else if (isCheckedIn) {
-                // If checked in but no checkout yet, calculate up to current time
-                dailyTotalMillis += new Date().getTime() - checkInTime;
-            }
+    for (const entry of todayEntries) {
+        if (entry.type === 'CHECK_IN') {
+            lastCheckIn = entry.timestamp.toMillis();
+            isCurrentlyCheckedIn = true;
+        } else if (entry.type === 'CHECK_OUT' && lastCheckIn) {
+            workIntervals.push({ start: lastCheckIn, end: entry.timestamp.toMillis() });
+            lastCheckIn = null;
+            isCurrentlyCheckedIn = false;
         }
     }
+    
+    // If user is currently checked in, calculate work up to now.
+    if (isCurrentlyCheckedIn && lastCheckIn) {
+      workIntervals.push({ start: lastCheckIn, end: new Date().getTime() });
+    }
 
-    const hours = dailyTotalMillis / (1000 * 60 * 60);
-    const overtime = Math.max(0, hours - standardDayHours);
-    return { totalHours: hours, totalOvertime: overtime };
-  }, [entries, today, standardDayHours, currentTime]);
+    const totalWorkMillis = workIntervals.reduce((acc, interval) => acc + (interval.end - interval.start), 0);
+    
+    let breakMillis = 0;
+    for (let i = 0; i < workIntervals.length - 1; i++) {
+        breakMillis += workIntervals[i+1].start - workIntervals[i].end;
+    }
 
+    const netWorkMillis = totalWorkMillis; // Breaks are intervals between check-in/out pairs
+    const hours = netWorkMillis / (1000 * 60 * 60);
+
+    const balance = hours - requiredHoursToday;
+    return { totalHours: hours, dailyBalance: balance };
+  }, [entries, today, requiredHoursToday, currentTime]);
+  
   const weeklySummary = useMemo(() => {
-    if (!entries) return { weeklyBalance: 0 };
+    if (!entries) return { weeklyBalance: 0, weeklyTarget: 0 };
     
     const now = new Date();
     const weekStart = startOfWeek(now, { weekStartsOn: 1 });
@@ -182,11 +205,14 @@ function Dashboard() {
 
     const dailyHoursMap = new Map<string, number>();
 
-    for (const entry of weeklyEntries) {
-        const dateStr = format(entry.timestamp.toDate(), 'yyyy-MM-dd');
-        if (!dailyHoursMap.has(dateStr)) {
-            dailyHoursMap.set(dateStr, 0);
-        }
+    let weeklyTarget = 0;
+    let currentDate = new Date(weekStart);
+
+    while(currentDate <= now && currentDate <= weekEnd) {
+      const dateStr = format(currentDate, 'yyyy-MM-dd');
+      dailyHoursMap.set(dateStr, 0);
+      weeklyTarget += getRequiredHoursForDay(currentDate);
+      currentDate.setDate(currentDate.getDate() + 1);
     }
     
     dailyHoursMap.forEach((_, dateStr) => {
@@ -194,13 +220,14 @@ function Dashboard() {
             .sort((a,b) => a.timestamp.toMillis() - b.timestamp.toMillis());
 
         let dailyTotalMillis = 0;
+        let lastCheckIn : number | null = null;
+
         for (let i = 0; i < dayEntries.length; i++) {
             if (dayEntries[i].type === 'CHECK_IN') {
-                const checkInTime = dayEntries[i].timestamp.toMillis();
-                const nextCheckOut = dayEntries.slice(i + 1).find(e => e.type === 'CHECK_OUT');
-                if (nextCheckOut) {
-                    dailyTotalMillis += nextCheckOut.timestamp.toMillis() - checkInTime;
-                }
+              lastCheckIn = dayEntries[i].timestamp.toMillis();
+            } else if (dayEntries[i].type === 'CHECK_OUT' && lastCheckIn) {
+              dailyTotalMillis += dayEntries[i].timestamp.toMillis() - lastCheckIn;
+              lastCheckIn = null;
             }
         }
         if (dailyTotalMillis > 0) {
@@ -211,10 +238,9 @@ function Dashboard() {
     let totalWeeklyHours = 0;
     dailyHoursMap.forEach(hours => totalWeeklyHours += hours);
 
-    const weeklyTarget = standardDayHours * 5; // Assuming 5-day work week
     return { weeklyBalance: totalWeeklyHours - weeklyTarget };
 
-  }, [entries, standardDayHours]);
+  }, [entries]);
 
 
   const latestCheckIn = useMemo(
@@ -412,28 +438,22 @@ function Dashboard() {
                     {formatHours(totalHours)}
                   </p>
                 </div>
-                <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
-                  <CardDescription>Overtime</CardDescription>
-                  <p className="text-3xl font-bold text-accent">
-                    {formatHours(totalOvertime)}
+                <div className={`flex flex-col items-center justify-center p-4 rounded-lg ${dailyBalance >= 0 ? 'bg-green-100 dark:bg-green-900/30' : 'bg-red-100 dark:bg-red-900/30'}`}>
+                  <CardDescription>Daily Balance</CardDescription>
+                  <p className={`text-3xl font-bold ${dailyBalance >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                    {formatHours(dailyBalance)}
                   </p>
                 </div>
-                <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg no-print">
+                <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                   <label
                     htmlFor="standardDay"
                     className="text-sm text-muted-foreground mb-2"
                   >
-                    Standard Daily Hours
+                    Required Hours
                   </label>
-                  <Input
-                    id="standardDay"
-                    type="number"
-                    value={standardDayHours}
-                    onChange={(e) =>
-                      setStandardDayHours(parseFloat(e.target.value) || 0)
-                    }
-                    className="w-24 text-center text-lg font-bold"
-                  />
+                  <div className="w-24 text-center text-lg font-bold p-2">
+                    {formatHours(requiredHoursToday)}
+                  </div>
                 </div>
               </CardContent>
             </Card>
