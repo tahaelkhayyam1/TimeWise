@@ -1,14 +1,10 @@
 'use client';
-import {
-  useUser,
-  useAuth,
-  useFirestore,
-  useMemoFirebase,
-} from '@/firebase';
+import { useUser, useAuth, useFirestore, useMemoFirebase } from '@/firebase';
 import { initiateEmailSignIn } from '@/firebase/non-blocking-login';
 import {
   addDocumentNonBlocking,
   deleteDocumentNonBlocking,
+  setDocumentNonBlocking,
 } from '@/firebase/non-blocking-updates';
 import {
   Card,
@@ -27,6 +23,8 @@ import {
   FileDown,
   Printer,
   CalendarDays,
+  Plus,
+  Pencil,
 } from 'lucide-react';
 import {
   collection,
@@ -37,9 +35,21 @@ import {
   where,
   orderBy,
   deleteDoc,
+  updateDoc,
 } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
-import { format, formatDuration, intervalToDuration, startOfWeek, endOfWeek, isWithinInterval, startOfDay, endOfDay, getDay } from 'date-fns';
+import {
+  format,
+  formatDuration,
+  intervalToDuration,
+  startOfWeek,
+  endOfWeek,
+  isWithinInterval,
+  startOfDay,
+  endOfDay,
+  getDay,
+  parseISO,
+} from 'date-fns';
 import { useMemo, useState, useEffect } from 'react';
 import { Input } from '@/components/ui/input';
 import {
@@ -51,12 +61,56 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import Link from 'next/link';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { useForm, Controller } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { Calendar } from '@/components/ui/calendar';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
+import { Label } from '@/components/ui/label';
+
+const manualEntrySchema = z.object({
+  dateTime: z.string().min(1, 'Date and time are required'),
+  type: z.enum(['CHECK_IN', 'CHECK_OUT']),
+  reason: z.string().optional(),
+});
+
+type ManualEntryForm = z.infer<typeof manualEntrySchema>;
+
+const editEntrySchema = z.object({
+  timestamp: z.date(),
+  reason: z.string().optional(),
+});
+
+type EditEntryForm = z.infer<typeof editEntrySchema>;
 
 export default function Home() {
   const { user, isUserLoading } = useUser();
 
   if (isUserLoading) {
-    return <div className="min-h-screen bg-background flex items-center justify-center">Loading...</div>;
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        Loading...
+      </div>
+    );
   }
 
   if (!user) {
@@ -121,19 +175,48 @@ function Dashboard() {
   const { user } = useUser();
   const [checkInTime, setCheckInTime] = useState<Date | null>(null);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [editingEntry, setEditingEntry] = useState<any | null>(null);
+  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
+
+  const manualForm = useForm<ManualEntryForm>({
+    resolver: zodResolver(manualEntrySchema),
+    defaultValues: {
+      type: 'CHECK_IN',
+      reason: '',
+      dateTime: '',
+    },
+  });
+
+  const editForm = useForm<EditEntryForm>({
+    resolver: zodResolver(editEntrySchema),
+  });
+
+  useEffect(() => {
+    if (editingEntry && editingEntry.timestamp) {
+      editForm.reset({
+        timestamp: editingEntry.timestamp.toDate(),
+        reason: editingEntry.reason || '',
+      });
+    }
+  }, [editingEntry, editForm]);
 
   const getRequiredHoursForDay = (date: Date) => {
     const dayOfWeek = getDay(date); // Sunday is 0, Monday is 1
-    if (dayOfWeek >= 1 && dayOfWeek <= 4) { // Monday to Thursday
+    if (dayOfWeek >= 1 && dayOfWeek <= 4) {
+      // Monday to Thursday
       return 8.5;
     }
-    if (dayOfWeek === 5) { // Friday
+    if (dayOfWeek === 5) {
+      // Friday
       return 7.5;
     }
     return 0; // Weekend
   };
 
-  const requiredHoursToday = useMemo(() => getRequiredHoursForDay(new Date()), [currentTime]);
+  const requiredHoursToday = useMemo(
+    () => getRequiredHoursForDay(new Date()),
+    [currentTime]
+  );
 
   const timeEntriesRef = useMemoFirebase(
     () =>
@@ -153,34 +236,41 @@ function Dashboard() {
 
   const { totalHours, dailyBalance } = useMemo(() => {
     if (!entries) return { totalHours: 0, dailyBalance: 0 };
-    const todayEntries = entries.filter(entry => entry.date === today && entry.timestamp)
-        .sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
+    const todayEntries = entries
+      .filter((entry) => entry.date === today && entry.timestamp)
+      .sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
 
-    let workIntervals: { start: number, end: number }[] = [];
+    let workIntervals: { start: number; end: number }[] = [];
     let lastCheckIn: number | null = null;
     let isCurrentlyCheckedIn = false;
 
     for (const entry of todayEntries) {
-        if (entry.type === 'CHECK_IN') {
-            lastCheckIn = entry.timestamp.toMillis();
-            isCurrentlyCheckedIn = true;
-        } else if (entry.type === 'CHECK_OUT' && lastCheckIn) {
-            workIntervals.push({ start: lastCheckIn, end: entry.timestamp.toMillis() });
-            lastCheckIn = null;
-            isCurrentlyCheckedIn = false;
-        }
+      if (entry.type === 'CHECK_IN') {
+        lastCheckIn = entry.timestamp.toMillis();
+        isCurrentlyCheckedIn = true;
+      } else if (entry.type === 'CHECK_OUT' && lastCheckIn) {
+        workIntervals.push({
+          start: lastCheckIn,
+          end: entry.timestamp.toMillis(),
+        });
+        lastCheckIn = null;
+        isCurrentlyCheckedIn = false;
+      }
     }
-    
+
     // If user is currently checked in, calculate work up to now.
     if (isCurrentlyCheckedIn && lastCheckIn) {
       workIntervals.push({ start: lastCheckIn, end: new Date().getTime() });
     }
 
-    const totalWorkMillis = workIntervals.reduce((acc, interval) => acc + (interval.end - interval.start), 0);
-    
+    const totalWorkMillis = workIntervals.reduce(
+      (acc, interval) => acc + (interval.end - interval.start),
+      0
+    );
+
     let breakMillis = 0;
     for (let i = 0; i < workIntervals.length - 1; i++) {
-        breakMillis += workIntervals[i+1].start - workIntervals[i].end;
+      breakMillis += workIntervals[i + 1].start - workIntervals[i].end;
     }
 
     const netWorkMillis = totalWorkMillis; // Breaks are intervals between check-in/out pairs
@@ -189,18 +279,18 @@ function Dashboard() {
     const balance = hours - requiredHoursToday;
     return { totalHours: hours, dailyBalance: balance };
   }, [entries, today, requiredHoursToday, currentTime]);
-  
+
   const weeklySummary = useMemo(() => {
     if (!entries) return { weeklyBalance: 0, weeklyTarget: 0 };
-    
+
     const now = new Date();
     const weekStart = startOfWeek(now, { weekStartsOn: 1 });
     const weekEnd = endOfWeek(now, { weekStartsOn: 1 });
 
-    const weeklyEntries = entries.filter(entry => {
-        if (!entry.timestamp) return false;
-        const entryDate = entry.timestamp.toDate();
-        return isWithinInterval(entryDate, { start: weekStart, end: weekEnd });
+    const weeklyEntries = entries.filter((entry) => {
+      if (!entry.timestamp) return false;
+      const entryDate = entry.timestamp.toDate();
+      return isWithinInterval(entryDate, { start: weekStart, end: weekEnd });
     });
 
     const dailyHoursMap = new Map<string, number>();
@@ -208,53 +298,56 @@ function Dashboard() {
     let weeklyTarget = 0;
     let currentDate = new Date(weekStart);
 
-    while(currentDate <= now && currentDate <= weekEnd) {
+    while (currentDate <= now && currentDate <= weekEnd) {
       const dateStr = format(currentDate, 'yyyy-MM-dd');
       dailyHoursMap.set(dateStr, 0);
       weeklyTarget += getRequiredHoursForDay(currentDate);
       currentDate.setDate(currentDate.getDate() + 1);
     }
-    
+
     dailyHoursMap.forEach((_, dateStr) => {
-        const dayEntries = weeklyEntries.filter(e => e.timestamp && format(e.timestamp.toDate(), 'yyyy-MM-dd') === dateStr)
-            .sort((a,b) => a.timestamp.toMillis() - b.timestamp.toMillis());
+      const dayEntries = weeklyEntries
+        .filter(
+          (e) => e.timestamp && format(e.timestamp.toDate(), 'yyyy-MM-dd') === dateStr
+        )
+        .sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
 
-        let dailyTotalMillis = 0;
-        let lastCheckIn : number | null = null;
+      let dailyTotalMillis = 0;
+      let lastCheckIn: number | null = null;
 
-        for (let i = 0; i < dayEntries.length; i++) {
-            if (dayEntries[i].type === 'CHECK_IN') {
-              lastCheckIn = dayEntries[i].timestamp.toMillis();
-            } else if (dayEntries[i].type === 'CHECK_OUT' && lastCheckIn) {
-              dailyTotalMillis += dayEntries[i].timestamp.toMillis() - lastCheckIn;
-              lastCheckIn = null;
-            }
+      for (let i = 0; i < dayEntries.length; i++) {
+        if (dayEntries[i].type === 'CHECK_IN') {
+          lastCheckIn = dayEntries[i].timestamp.toMillis();
+        } else if (dayEntries[i].type === 'CHECK_OUT' && lastCheckIn) {
+          dailyTotalMillis += dayEntries[i].timestamp.toMillis() - lastCheckIn;
+          lastCheckIn = null;
         }
-        if (dailyTotalMillis > 0) {
-            dailyHoursMap.set(dateStr, dailyTotalMillis / (1000 * 60 * 60));
-        }
+      }
+      if (dailyTotalMillis > 0) {
+        dailyHoursMap.set(dateStr, dailyTotalMillis / (1000 * 60 * 60));
+      }
     });
 
     let totalWeeklyHours = 0;
-    dailyHoursMap.forEach(hours => totalWeeklyHours += hours);
+    dailyHoursMap.forEach((hours) => (totalWeeklyHours += hours));
 
     return { weeklyBalance: totalWeeklyHours - weeklyTarget };
-
   }, [entries]);
-
 
   const latestCheckIn = useMemo(
     () =>
       entries?.find(
-        (entry) => entry.type === 'CHECK_IN' && entry.date === today && entry.timestamp
+        (entry) =>
+          entry.type === 'CHECK_IN' && entry.date === today && entry.timestamp
       ),
     [entries, today]
   );
-  
+
   const latestCheckOut = useMemo(
     () =>
       entries?.find(
-        (entry) => entry.type === 'CHECK_OUT' && entry.date === today && entry.timestamp
+        (entry) =>
+          entry.type === 'CHECK_OUT' && entry.date === today && entry.timestamp
       ),
     [entries, today]
   );
@@ -267,8 +360,11 @@ function Dashboard() {
 
   const endedDay = useMemo(() => {
     if (!latestCheckOut) return false;
-    const latestEntryForToday = entries?.filter(e => e.date === today)[0];
-    return latestEntryForToday?.type === 'CHECK_OUT' && latestEntryForToday?.reason === 'End of day';
+    const latestEntryForToday = entries?.filter((e) => e.date === today)[0];
+    return (
+      latestEntryForToday?.type === 'CHECK_OUT' &&
+      latestEntryForToday?.reason === 'End of day'
+    );
   }, [entries, latestCheckOut, today]);
 
   useEffect(() => {
@@ -278,7 +374,6 @@ function Dashboard() {
       setCheckInTime(null);
     }
   }, [isCheckedIn, latestCheckIn]);
-
 
   const handleCheckIn = () => {
     if (!user) return;
@@ -312,6 +407,42 @@ function Dashboard() {
     if (!user) return;
     const docRef = doc(firestore, 'users', user.uid, 'time_entries', entryId);
     deleteDocumentNonBlocking(docRef);
+  };
+
+  const handleManualEntry = (data: ManualEntryForm) => {
+    if (!user) return;
+    const entryDate = parseISO(data.dateTime);
+    addDocumentNonBlocking(
+      collection(firestore, 'users', user.uid, 'time_entries'),
+      {
+        userId: user.uid,
+        date: format(entryDate, 'yyyy-MM-dd'),
+        timestamp: Timestamp.fromDate(entryDate),
+        type: data.type,
+        reason: data.reason || null,
+      }
+    );
+    manualForm.reset();
+  };
+
+  const handleUpdateEntry = (data: EditEntryForm) => {
+    if (!user || !editingEntry) return;
+
+    const docRef = doc(firestore, 'users', user.uid, 'time_entries', editingEntry.id);
+    const updatedData: any = {
+      timestamp: Timestamp.fromDate(data.timestamp),
+      date: format(data.timestamp, 'yyyy-MM-dd'),
+    };
+
+    if (editingEntry.type === 'CHECK_OUT') {
+      updatedData.reason = data.reason;
+    }
+    
+    // Instead of using a non-blocking update which doesn't exist for updates, we use updateDoc
+    updateDoc(docRef, updatedData).catch(error => console.error("Error updating document:", error));
+
+    setIsEditDialogOpen(false);
+    setEditingEntry(null);
   };
 
   useEffect(() => {
@@ -375,13 +506,28 @@ function Dashboard() {
                     </Button>
                   ) : (
                     <div className="w-full space-y-2">
-                       <Button onClick={() => handleCheckOut('Short break')} className="w-full" size="lg" variant="outline">
+                      <Button
+                        onClick={() => handleCheckOut('Short break')}
+                        className="w-full"
+                        size="lg"
+                        variant="outline"
+                      >
                         Short Break
                       </Button>
-                       <Button onClick={() => handleCheckOut('Lunch break')} className="w-full" size="lg" variant="outline">
+                      <Button
+                        onClick={() => handleCheckOut('Lunch break')}
+                        className="w-full"
+                        size="lg"
+                        variant="outline"
+                      >
                         Lunch Break
                       </Button>
-                      <Button onClick={() => handleCheckOut('End of day')} className="w-full" size="lg" variant="destructive">
+                      <Button
+                        onClick={() => handleCheckOut('End of day')}
+                        className="w-full"
+                        size="lg"
+                        variant="destructive"
+                      >
                         <LogOut className="mr-2 h-4 w-4" /> End of Day
                       </Button>
                     </div>
@@ -392,13 +538,73 @@ function Dashboard() {
                     </p>
                   )}
                   {endedDay && !isCheckedIn && (
-                     <p className="text-sm text-green-500">
-                       You have ended your day. Well done!
-                     </p>
+                    <p className="text-sm text-green-500">
+                      You have ended your day. Well done!
+                    </p>
                   )}
                 </CardContent>
               </Card>
-              
+
+              <Card className="shadow-lg">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Plus /> Manual Entry
+                  </CardTitle>
+                  <CardDescription>
+                    Add a past time entry.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={manualForm.handleSubmit(handleManualEntry)} className="space-y-4">
+                    <div>
+                      <Label htmlFor="dateTime">Date and Time</Label>
+                      <Input id="dateTime" type="datetime-local" {...manualForm.register('dateTime')} />
+                      {manualForm.formState.errors.dateTime && <p className="text-destructive text-sm mt-1">{manualForm.formState.errors.dateTime.message}</p>}
+                    </div>
+                    
+                    <Controller
+                        name="type"
+                        control={manualForm.control}
+                        render={({ field }) => (
+                            <Select onValueChange={field.onChange} defaultValue={field.value}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="Select entry type" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="CHECK_IN">Check In</SelectItem>
+                                    <SelectItem value="CHECK_OUT">Check Out</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        )}
+                    />
+                    
+                    {manualForm.watch('type') === 'CHECK_OUT' && (
+                       <Controller
+                        name="reason"
+                        control={manualForm.control}
+                        render={({ field }) => (
+                            <Select onValueChange={field.onChange} defaultValue={field.value}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="Select a reason" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="Short break">Short break</SelectItem>
+                                    <SelectItem value="Lunch break">Lunch break</SelectItem>
+                                    <SelectItem value="End of day">End of day</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        )}
+                    />
+                    )}
+
+                    <Button type="submit" className="w-full">
+                      <Plus className="mr-2 h-4 w-4" /> Add Manual Entry
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+
+
               <Card className="shadow-lg card-to-print">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
@@ -409,15 +615,26 @@ function Dashboard() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                    <div className={`flex flex-col items-center justify-center p-4 rounded-lg ${weeklySummary.weeklyBalance >= 0 ? 'bg-green-100 dark:bg-green-900/30' : 'bg-red-100 dark:bg-red-900/30'}`}>
-                      <CardDescription>Balance vs. Weekly Goal</CardDescription>
-                      <p className={`text-3xl font-bold ${weeklySummary.weeklyBalance >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                        {formatHours(weeklySummary.weeklyBalance)}
-                      </p>
-                    </div>
+                  <div
+                    className={`flex flex-col items-center justify-center p-4 rounded-lg ${
+                      weeklySummary.weeklyBalance >= 0
+                        ? 'bg-green-100 dark:bg-green-900/30'
+                        : 'bg-red-100 dark:bg-red-900/30'
+                    }`}
+                  >
+                    <CardDescription>Balance vs. Weekly Goal</CardDescription>
+                    <p
+                      className={`text-3xl font-bold ${
+                        weeklySummary.weeklyBalance >= 0
+                          ? 'text-green-600 dark:text-green-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {formatHours(weeklySummary.weeklyBalance)}
+                    </p>
+                  </div>
                 </CardContent>
               </Card>
-
             </div>
           </div>
           <div className="lg:col-span-2 space-y-8" id="print-area">
@@ -438,9 +655,21 @@ function Dashboard() {
                     {formatHours(totalHours)}
                   </p>
                 </div>
-                <div className={`flex flex-col items-center justify-center p-4 rounded-lg ${dailyBalance >= 0 ? 'bg-green-100 dark:bg-green-900/30' : 'bg-red-100 dark:bg-red-900/30'}`}>
+                <div
+                  className={`flex flex-col items-center justify-center p-4 rounded-lg ${
+                    dailyBalance >= 0
+                      ? 'bg-green-100 dark:bg-green-900/30'
+                      : 'bg-red-100 dark:bg-red-900/30'
+                  }`}
+                >
                   <CardDescription>Daily Balance</CardDescription>
-                  <p className={`text-3xl font-bold ${dailyBalance >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                  <p
+                    className={`text-3xl font-bold ${
+                      dailyBalance >= 0
+                        ? 'text-green-600 dark:text-green-400'
+                        : 'text-red-600 dark:text-red-400'
+                    }`}
+                  >
                     {formatHours(dailyBalance)}
                   </p>
                 </div>
@@ -471,7 +700,11 @@ function Dashboard() {
                     <FileDown className="mr-2 h-4 w-4" />
                     Export CSV
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => window.print()}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => window.print()}
+                  >
                     <Printer className="mr-2 h-4 w-4" />
                     Print
                   </Button>
@@ -501,9 +734,15 @@ function Dashboard() {
                         entries.map((entry) => (
                           <TableRow key={entry.id}>
                             <TableCell>
-                               <span className={`px-2 py-1 rounded-full text-xs font-semibold ${entry.type === 'CHECK_IN' ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300' : 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300'}`}>
+                              <span
+                                className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                                  entry.type === 'CHECK_IN'
+                                    ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300'
+                                    : 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300'
+                                }`}
+                              >
                                 {entry.type.replace('_', ' ')}
-                               </span>
+                              </span>
                             </TableCell>
                             <TableCell>
                               {entry.timestamp
@@ -515,6 +754,17 @@ function Dashboard() {
                             </TableCell>
                             <TableCell>{entry.reason || 'N/A'}</TableCell>
                             <TableCell className="text-right no-print">
+                               <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label="Edit entry"
+                                onClick={() => {
+                                  setEditingEntry(entry);
+                                  setIsEditDialogOpen(true);
+                                }}
+                              >
+                                <Pencil className="h-4 w-4 text-blue-500" />
+                              </Button>
                               <Button
                                 variant="ghost"
                                 size="icon"
@@ -541,8 +791,55 @@ function Dashboard() {
           </div>
         </div>
       </main>
+
+      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Time Entry</DialogTitle>
+          </DialogHeader>
+          {editingEntry && (
+            <form onSubmit={editForm.handleSubmit(handleUpdateEntry)} className="space-y-4">
+              <div>
+                <Label>Time</Label>
+                <Controller
+                  control={editForm.control}
+                  name="timestamp"
+                  render={({ field }) => (
+                    <Input 
+                      type="datetime-local" 
+                      value={field.value ? format(field.value, "yyyy-MM-dd'T'HH:mm") : ''} 
+                      onChange={(e) => field.onChange(new Date(e.target.value))}
+                    />
+                  )}
+                />
+              </div>
+
+              {editingEntry.type === 'CHECK_OUT' && (
+                <div>
+                  <Label>Reason</Label>
+                  <Controller
+                    name="reason"
+                    control={editForm.control}
+                    render={({ field }) => (
+                      <Select onValueChange={field.onChange} defaultValue={field.value}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select a reason" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="Short break">Short break</SelectItem>
+                          <SelectItem value="Lunch break">Lunch break</SelectItem>
+                          <SelectItem value="End of day">End of day</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  />
+                </div>
+              )}
+              <Button type="submit">Save Changes</Button>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
-
-    
