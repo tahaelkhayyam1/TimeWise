@@ -12,6 +12,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  CardFooter,
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
@@ -95,6 +96,8 @@ import { cn } from '@/lib/utils';
 import { Label } from '@/components/ui/label';
 import { useDataSeeder } from '@/lib/seed';
 import { QuoteCard } from '@/components/QuoteCard';
+import { ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { Pie, PieChart, Cell } from "recharts";
 
 const manualEntrySchema = z.object({
   dateTime: z.string().min(1, 'Date and time are required'),
@@ -545,6 +548,27 @@ function Dashboard() {
   }, [dailyBalance, isCheckedIn, currentTime]);
 
 
+  const chartData = useMemo(() => {
+    const worked = totalHours;
+    const remaining = Math.max(0, requiredHoursToday - totalHours);
+    return [
+      { type: "worked", value: worked, label: "Worked" },
+      { type: "remaining", value: remaining, label: "Remaining" },
+    ];
+  }, [totalHours, requiredHoursToday]);
+
+  const chartConfig: ChartConfig = useMemo(() => ({
+    worked: {
+      label: "Worked",
+      color: "hsl(var(--chart-1))",
+    },
+    remaining: {
+      label: "Remaining",
+      color: "hsl(var(--chart-2))",
+    },
+  }), []);
+
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="bg-card border-b">
@@ -812,63 +836,79 @@ function Dashboard() {
             <Card className="shadow-lg card-to-print">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <Briefcase /> Today's Summary
+                  <Briefcase /> Today's Progress
                 </CardTitle>
+                 <CardDescription>
+                  You have worked {formatHours(totalHours)} out of {formatHours(requiredHoursToday)} today.
+                </CardDescription>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
-                  <CardDescription>Total Hours</CardDescription>
-                  <p className="text-3xl font-bold text-primary">
-                    {formatHours(totalHours)}
-                  </p>
-                </div>
-                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
-                  <CardDescription>Total Break Time</CardDescription>
-                  <p className="text-3xl font-bold text-amber-500">
-                    {formatHours(totalBreakHours)}
-                  </p>
-                </div>
-                <div
-                  className={`flex flex-col items-center justify-center p-4 rounded-lg ${
-                    dailyBalance >= 0
-                      ? 'bg-green-100 dark:bg-green-900/30'
-                      : 'bg-red-100 dark:bg-red-900/30'
-                  }`}
-                >
-                  <CardDescription>Daily Balance</CardDescription>
-                  <p
-                    className={`text-3xl font-bold ${
-                      dailyBalance >= 0
-                        ? 'text-green-600 dark:text-green-400'
-                        : 'text-red-600 dark:text-red-400'
-                    }`}
-                  >
-                    {formatHours(dailyBalance)}
-                  </p>
-                </div>
-                <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
-                  <label
-                    htmlFor="standardDay"
-                    className="text-sm text-muted-foreground text-center"
-                  >
-                    Required Hours
-                  </label>
-                  <div className="w-24 text-center text-3xl font-bold p-2">
-                    {formatHours(requiredHoursToday)}
+              <CardContent className="flex flex-col sm:flex-row items-center gap-6">
+                 <ChartContainer config={chartConfig} className="mx-auto aspect-square h-[200px]">
+                    <PieChart>
+                      <ChartTooltip
+                        cursor={false}
+                        content={<ChartTooltipContent hideLabel />}
+                      />
+                      <Pie
+                        data={chartData}
+                        dataKey="value"
+                        nameKey="type"
+                        innerRadius={60}
+                        strokeWidth={5}
+                      >
+                         {chartData.map((entry, index) => (
+                          <Cell
+                            key={`cell-${index}`}
+                            fill={chartConfig[entry.type as keyof typeof chartConfig]?.color}
+                          />
+                        ))}
+                      </Pie>
+                    </PieChart>
+                  </ChartContainer>
+                  <div className="grid grid-cols-2 gap-4 w-full">
+                      <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
+                        <CardDescription>Total Hours</CardDescription>
+                        <p className="text-3xl font-bold text-primary">
+                          {formatHours(totalHours)}
+                        </p>
+                      </div>
+                      <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
+                        <CardDescription>Total Break</CardDescription>
+                        <p className="text-3xl font-bold text-amber-500">
+                           {formatHours(totalBreakHours)}
+                        </p>
+                      </div>
+                      <div
+                        className={`flex flex-col items-center justify-center p-4 rounded-lg ${
+                          dailyBalance >= 0
+                            ? 'bg-green-100 dark:bg-green-900/30'
+                            : 'bg-red-100 dark:bg-red-900/30'
+                        }`}
+                      >
+                        <CardDescription>Daily Balance</CardDescription>
+                        <p
+                          className={`text-3xl font-bold ${
+                            dailyBalance >= 0
+                              ? 'text-green-600 dark:text-green-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {formatHours(dailyBalance)}
+                        </p>
+                      </div>
+                      <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
+                          <CardDescription className="text-center">Leave Time</CardDescription>
+                           <div className="w-24 text-center text-3xl font-bold p-2">
+                            {expectedLeaveTime ? (
+                              format(expectedLeaveTime, 'HH:mm')
+                            ) : dailyBalance >= 0 ? (
+                              'Done!'
+                            ) : (
+                              '--:--'
+                            )}
+                          </div>
+                      </div>
                   </div>
-                </div>
-                <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
-                    <CardDescription className="text-center">Expected Leave Time</CardDescription>
-                     <div className="w-24 text-center text-3xl font-bold p-2">
-                      {expectedLeaveTime ? (
-                        format(expectedLeaveTime, 'HH:mm')
-                      ) : dailyBalance >= 0 ? (
-                        'Done!'
-                      ) : (
-                        '--:--'
-                      )}
-                    </div>
-                </div>
               </CardContent>
             </Card>
 
