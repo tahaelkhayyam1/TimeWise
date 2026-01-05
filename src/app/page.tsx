@@ -26,6 +26,7 @@ import {
   Plus,
   Pencil,
   CalendarPlus,
+  Future,
 } from 'lucide-react';
 import {
   collection,
@@ -54,6 +55,7 @@ import {
   endOfMonth,
   eachDayOfInterval,
   isWeekend,
+  addMilliseconds,
 } from 'date-fns';
 import { useMemo, useState, useEffect } from 'react';
 import { Input } from '@/components/ui/input';
@@ -530,6 +532,15 @@ function Dashboard() {
     document.body.removeChild(link);
   };
 
+  const expectedLeaveTime = useMemo(() => {
+    if (!isCheckedIn || dailyBalance >= 0) {
+      return null;
+    }
+    const remainingMillis = Math.abs(dailyBalance) * 60 * 60 * 1000;
+    return addMilliseconds(new Date(), remainingMillis);
+  }, [dailyBalance, isCheckedIn, currentTime]);
+
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="bg-card border-b">
@@ -800,7 +811,7 @@ function Dashboard() {
                   <Briefcase /> Todays Summary
                 </CardTitle>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+              <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                   <CardDescription>Total Hours</CardDescription>
                   <p className="text-3xl font-bold text-primary">
@@ -828,13 +839,25 @@ function Dashboard() {
                 <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                   <label
                     htmlFor="standardDay"
-                    className="text-sm text-muted-foreground mb-2"
+                    className="text-sm text-muted-foreground text-center"
                   >
                     Required Hours
                   </label>
-                  <div className="w-24 text-center text-lg font-bold p-2">
+                  <div className="w-24 text-center text-3xl font-bold p-2">
                     {formatHours(requiredHoursToday)}
                   </div>
+                </div>
+                <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
+                    <CardDescription className="text-center">Expected Leave Time</CardDescription>
+                     <div className="w-24 text-center text-3xl font-bold p-2">
+                      {expectedLeaveTime ? (
+                        format(expectedLeaveTime, 'HH:mm')
+                      ) : dailyBalance >= 0 ? (
+                        'Done!'
+                      ) : (
+                        '--:--'
+                      )}
+                    </div>
                 </div>
               </CardContent>
             </Card>
