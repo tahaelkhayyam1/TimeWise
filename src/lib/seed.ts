@@ -1,11 +1,44 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { collection, doc, writeBatch, getDocs, Firestore } from 'firebase/firestore';
+import { collection, doc, writeBatch, getDocs, Firestore, deleteDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
 import quotesData from './quotes.json';
 import holidaysData from './holidays.json';
 
-async function seedCollection(
+async function forceSeedCollection(
+  db: Firestore,
+  collectionName: string,
+  data: any[],
+  idField?: string
+) {
+  console.log(`Force seeding '${collectionName}' collection...`);
+  const collectionRef = collection(db, collectionName);
+  
+  // Clear existing documents
+  const existingDocs = await getDocs(collectionRef);
+  if (!existingDocs.empty) {
+    console.log(`Clearing existing documents in '${collectionName}'...`);
+    const deleteBatch = writeBatch(db);
+    existingDocs.docs.forEach(doc => {
+      deleteBatch.delete(doc.ref);
+    });
+    await deleteBatch.commit();
+    console.log(`'${collectionName}' cleared.`);
+  }
+
+  // Seed new data
+  const seedBatch = writeBatch(db);
+  data.forEach((item, index) => {
+    // Use a dedicated ID field if provided, otherwise use the index as a string.
+    const docId = idField ? item[idField] : `${index}`;
+    const docRef = doc(db, collectionName, docId);
+    seedBatch.set(docRef, item);
+  });
+  await seedBatch.commit();
+  console.log(`'${collectionName}' collection seeded successfully.`);
+}
+
+async function seedCollectionIfEmpty(
   db: Firestore,
   collectionName: string,
   data: any[],
@@ -18,7 +51,6 @@ async function seedCollection(
     console.log(`Seeding '${collectionName}' collection...`);
     const batch = writeBatch(db);
     data.forEach((item, index) => {
-      // Use a dedicated ID field if provided, otherwise use the index as a string.
       const docId = idField ? item[idField] : `${index}`;
       const docRef = doc(db, collectionName, docId);
       batch.set(docRef, item);
@@ -39,9 +71,8 @@ export function useDataSeeder() {
       if (!firestore) return;
       try {
         await Promise.all([
-          // We no longer provide 'text' as the idField for quotes
-          seedCollection(firestore, 'quotes', quotesData.quotes),
-          seedCollection(firestore, 'holidays', holidaysData.holidays, 'date')
+          forceSeedCollection(firestore, 'quotes', quotesData.quotes),
+          seedCollectionIfEmpty(firestore, 'holidays', holidaysData.holidays, 'date')
         ]);
       } catch (error) {
         console.error("Error seeding data:", error);
