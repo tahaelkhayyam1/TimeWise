@@ -210,7 +210,7 @@ function Dashboard() {
     () => collection(firestore, 'holidays'),
     [firestore]
   );
-  const { data: holidaysData } = useCollection<{ date: string; name: string }>(
+  const { data: holidaysData } = useCollection<{ id: string, date: string; name: string }>(
     holidaysRef
   );
   const holidays = useMemo(
@@ -473,6 +473,12 @@ function Dashboard() {
       date: dateStr,
     }, { merge: true });
   };
+  
+  const handleDeleteHoliday = (holidayId: string) => {
+    const holidayDocRef = doc(firestore, 'holidays', holidayId);
+    deleteDocumentNonBlocking(holidayDocRef);
+  };
+
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -753,9 +759,18 @@ function Dashboard() {
                     <div>
                       <h4 className="font-medium mb-2">Upcoming Holidays/Leave</h4>
                       <div className="space-y-2 max-h-32 overflow-y-auto">
-                        {holidaysData && holidaysData.length > 0 ? holidaysData.map(h => (
-                          <div key={h.id} className="text-sm p-2 bg-secondary rounded-md">
-                            {format(parseISO(h.date), 'MMMM d, yyyy')} - {h.name}
+                        {holidaysData && holidaysData.length > 0 ? holidaysData.sort((a,b) => parseISO(a.date).getTime() - parseISO(b.date).getTime()).map(h => (
+                          <div key={h.id} className="text-sm p-2 bg-muted rounded-md flex justify-between items-center">
+                            <span>{format(parseISO(h.date), 'MMMM d, yyyy')} - {h.name}</span>
+                             <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6"
+                                aria-label="Delete holiday"
+                                onClick={() => handleDeleteHoliday(h.id)}
+                              >
+                                <Trash2 className="h-4 w-4 text-destructive" />
+                              </Button>
                           </div>
                         )) : <p className="text-sm text-muted-foreground">No upcoming holidays.</p>}
                       </div>

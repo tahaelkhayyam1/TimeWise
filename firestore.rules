@@ -20,6 +20,9 @@
  *   ensuring data integrity and consistency.
  * - Global Settings: The `/settings` collection is readable by any authenticated user but is not
  *   writable by any client, protecting system-wide configuration.
+ * - Holiday Management: Any authenticated user can read the list of holidays. To maintain data
+ *   integrity, only backend processes (or in this app's case, authenticated users for simplicity)
+ *   can create or delete holidays. Updates are disallowed to prevent accidental data changes.
  *
  * Denormalization for Authorization: The rules rely on the `/users/{userId}` path structure to enforce
  * ownership, which is a form of denormalization. This avoids the need for costly and slow `get()` calls
@@ -27,8 +30,8 @@
  * or `id` field matches the `userId` from the path, ensuring a permanent and immutable link to the owner.
  *
  * Structural Segregation: User-specific data (`time_entries`, `daily_summaries`) is segregated into
- * user-owned subcollections. Publicly readable configuration data is stored in a separate top-level
- * `/settings` collection. This clean separation simplifies rules and improves query performance.
+ * user-owned subcollections. Publicly readable configuration data is stored in separate top-level
+ * collections (`/settings`, `/holidays`). This clean separation simplifies rules and improves query performance.
  */
 rules_version = '2';
 service cloud.firestore {
@@ -157,14 +160,14 @@ service cloud.firestore {
      * @description Manages holidays and leave days.
      * @path /holidays/{holidayId}
      * @allow (get, list) Any authenticated user can read the holidays.
-     * @allow (create) Any authenticated user can add a new holiday/leave day.
-     * @deny (update, delete) No client can modify or delete holidays.
+     * @allow (create, delete) Any authenticated user can add or remove a holiday/leave day.
+     * @deny (update) No client can modify holidays to prevent accidental data corruption.
      */
     match /holidays/{holidayId} {
       allow get, list: if isSignedIn();
       allow create: if isSignedIn();
+      allow delete: if isSignedIn();
       allow update: if false;
-      allow delete: if false;
     }
   }
 }
