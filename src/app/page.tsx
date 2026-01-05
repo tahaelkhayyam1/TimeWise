@@ -315,15 +315,17 @@ function Dashboard() {
     });
 
     const dailyHoursMap = new Map<string, number>();
-    let monthlyTarget = 0;
-    const daysInMonth = eachDayOfInterval({ start: monthStart, end: monthEnd });
 
-    for (const day of daysInMonth) {
-      if (day > now) continue;
-      const dateStr = format(day, 'yyyy-MM-dd');
-      dailyHoursMap.set(dateStr, 0);
-      monthlyTarget += getRequiredHoursForDay(day);
+    for (const entry of monthlyEntries) {
+      if (!entry.timestamp) continue;
+      const dateStr = format(entry.timestamp.toDate(), 'yyyy-MM-dd');
+      if (!dailyHoursMap.has(dateStr)) {
+        dailyHoursMap.set(dateStr, 0);
+      }
     }
+
+    let totalMonthlyHours = 0;
+    let monthlyTarget = 0;
 
     dailyHoursMap.forEach((_, dateStr) => {
       const dayEntries = monthlyEntries
@@ -343,13 +345,14 @@ function Dashboard() {
           lastCheckIn = null;
         }
       }
+
       if (dailyTotalMillis > 0) {
-        dailyHoursMap.set(dateStr, dailyTotalMillis / (1000 * 60 * 60));
+        const dailyHours = dailyTotalMillis / (1000 * 60 * 60);
+        dailyHoursMap.set(dateStr, dailyHours);
+        totalMonthlyHours += dailyHours;
+        monthlyTarget += getRequiredHoursForDay(parseISO(dateStr));
       }
     });
-
-    let totalMonthlyHours = 0;
-    dailyHoursMap.forEach((hours) => (totalMonthlyHours += hours));
 
     return { monthlyBalance: totalMonthlyHours - monthlyTarget };
   }, [entries, holidays]);
