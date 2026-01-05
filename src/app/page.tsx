@@ -1,11 +1,9 @@
+
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
 import { format, formatDuration, intervalToDuration } from "date-fns";
-import { Clock, Plus, Trash2, FileDown, Printer, Briefcase } from "lucide-react";
+import { Clock, LogIn, LogOut, Trash2, FileDown, Printer, Briefcase } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +12,6 @@ import {
   CardHeader,
   CardTitle,
   CardDescription,
-  CardFooter,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -25,14 +22,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
 import { useToast } from "@/hooks/use-toast";
 
 type TimeEntry = {
@@ -42,35 +31,12 @@ type TimeEntry = {
   duration: number; // in hours
 };
 
-const timeEntrySchema = z
-  .object({
-    start: z.string().min(1, { message: "Start time is required." }),
-    end: z.string().min(1, { message: "End time is required." }),
-  })
-  .refine(
-    (data) => {
-      const start = new Date(data.start);
-      const end = new Date(data.end);
-      return start < end;
-    },
-    {
-      message: "End time must be after start time.",
-      path: ["end"],
-    }
-  );
-
 export default function Home() {
   const { toast } = useToast();
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [standardDayHours, setStandardDayHours] = useState(8);
-
-  const form = useForm<z.infer<typeof timeEntrySchema>>({
-    resolver: zodResolver(timeEntrySchema),
-    defaultValues: {
-      start: "",
-      end: "",
-    },
-  });
+  const [checkInTime, setCheckInTime] = useState<Date | null>(null);
+  const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {
     try {
@@ -82,6 +48,10 @@ export default function Home() {
       const savedStandardHours = localStorage.getItem("work-hours-standard");
       if (savedStandardHours) {
         setStandardDayHours(parseFloat(savedStandardHours));
+      }
+      const savedCheckInTime = localStorage.getItem("work-hours-check-in");
+      if (savedCheckInTime) {
+        setCheckInTime(new Date(savedCheckInTime));
       }
     } catch (error) {
       console.error("Failed to load data from local storage", error);
@@ -108,6 +78,25 @@ export default function Home() {
       console.error("Failed to save standard hours to local storage", error);
     }
   }, [standardDayHours]);
+  
+  useEffect(() => {
+    try {
+      if (checkInTime) {
+        localStorage.setItem("work-hours-check-in", checkInTime.toISOString());
+      } else {
+        localStorage.removeItem("work-hours-check-in");
+      }
+    } catch (error) {
+      console.error("Failed to save check-in time to local storage", error);
+    }
+  }, [checkInTime]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const { totalHours, totalOvertime } = useMemo(() => {
     const total = entries.reduce((acc, entry) => acc + entry.duration, 0);
@@ -131,25 +120,35 @@ export default function Home() {
     return { totalHours: total, totalOvertime: overtime };
   }, [entries, standardDayHours]);
 
-  function onSubmit(values: z.infer<typeof timeEntrySchema>) {
-    const start = new Date(values.start);
-    const end = new Date(values.end);
-    const duration = (end.getTime() - start.getTime()) / (1000 * 60 * 60);
+  const handleCheckIn = () => {
+    const now = new Date();
+    setCheckInTime(now);
+    toast({
+      title: "Checked In",
+      description: `Your work session started at ${format(now, "HH:mm")}.`,
+    });
+  };
+
+  const handleCheckOut = () => {
+    if (!checkInTime) return;
+
+    const endTime = new Date();
+    const duration = (endTime.getTime() - checkInTime.getTime()) / (1000 * 60 * 60);
 
     const newEntry: TimeEntry = {
       id: crypto.randomUUID(),
-      start,
-      end,
+      start: checkInTime,
+      end: endTime,
       duration,
     };
 
     setEntries((prev) => [...prev, newEntry].sort((a,b) => b.start.getTime() - a.start.getTime()));
-    form.reset({ start: "", end: "" });
+    setCheckInTime(null);
     toast({
-      title: "Entry Added",
+      title: "Checked Out",
       description: "Your work hours have been logged successfully.",
     });
-  }
+  };
 
   const deleteEntry = (id: string) => {
     setEntries((prev) => prev.filter((entry) => entry.id !== id));
@@ -208,54 +207,35 @@ export default function Home() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <div className="lg:col-span-1">
             <div className="lg:sticky lg:top-8">
-            <Card className="shadow-lg">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Plus /> Log Work Hours
-                </CardTitle>
-                <CardDescription>
-                  Enter your start and end times to add a new entry.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Form {...form}>
-                  <form
-                    onSubmit={form.handleSubmit(onSubmit)}
-                    className="space-y-6"
-                  >
-                    <FormField
-                      control={form.control}
-                      name="start"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Start Time</FormLabel>
-                          <FormControl>
-                            <Input type="datetime-local" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="end"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>End Time</FormLabel>
-                          <FormControl>
-                            <Input type="datetime-local" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <Button type="submit" className="w-full" size="lg">
-                      <Plus className="mr-2 h-4 w-4" /> Add Entry
+              <Card className="shadow-lg">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Clock /> Time Tracker
+                  </CardTitle>
+                  <CardDescription>
+                    {checkInTime ? "You are currently checked in." : "Click Check In to start your session."}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex flex-col items-center justify-center gap-4">
+                  <div className="text-5xl font-bold font-mono">
+                    {format(currentTime, "HH:mm:ss")}
+                  </div>
+                  {checkInTime ? (
+                    <Button onClick={handleCheckOut} className="w-full" size="lg" variant="destructive">
+                      <LogOut className="mr-2 h-4 w-4" /> Check Out
                     </Button>
-                  </form>
-                </Form>
-              </CardContent>
-            </Card>
+                  ) : (
+                    <Button onClick={handleCheckIn} className="w-full" size="lg">
+                      <LogIn className="mr-2 h-4 w-4" /> Check In
+                    </Button>
+                  )}
+                  {checkInTime && (
+                     <p className="text-sm text-muted-foreground">
+                       Checked in at: {format(checkInTime, "HH:mm")}
+                     </p>
+                  )}
+                </CardContent>
+              </Card>
             </div>
           </div>
           <div className="lg:col-span-2 space-y-8" id="print-area">
@@ -366,3 +346,5 @@ export default function Home() {
     </div>
   );
 }
+
+    
