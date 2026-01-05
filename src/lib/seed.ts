@@ -9,7 +9,7 @@ async function seedCollection(
   db: Firestore,
   collectionName: string,
   data: any[],
-  idField: string
+  idField?: string
 ) {
   const collectionRef = collection(db, collectionName);
   const snapshot = await getDocs(collectionRef);
@@ -17,8 +17,9 @@ async function seedCollection(
   if (snapshot.empty) {
     console.log(`Seeding '${collectionName}' collection...`);
     const batch = writeBatch(db);
-    data.forEach((item) => {
-      const docId = item[idField];
+    data.forEach((item, index) => {
+      // Use a dedicated ID field if provided, otherwise use the index as a string.
+      const docId = idField ? item[idField] : `${index}`;
       const docRef = doc(db, collectionName, docId);
       batch.set(docRef, item);
     });
@@ -38,7 +39,8 @@ export function useDataSeeder() {
       if (!firestore) return;
       try {
         await Promise.all([
-          seedCollection(firestore, 'quotes', quotesData.quotes, 'text'),
+          // We no longer provide 'text' as the idField for quotes
+          seedCollection(firestore, 'quotes', quotesData.quotes),
           seedCollection(firestore, 'holidays', holidaysData.holidays, 'date')
         ]);
       } catch (error) {
