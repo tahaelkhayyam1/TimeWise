@@ -160,11 +160,14 @@ service cloud.firestore {
      * @description Manages holidays and leave days.
      * @path /holidays/{holidayId}
      * @allow (get, list, delete) Any authenticated user can read or remove holidays.
-     * @allow (write) Any authenticated user can add or modify a holiday/leave day.
+     * @allow (create) Any authenticated user can add a holiday/leave day.
+     * @deny (update) No client can modify holidays to prevent accidental data corruption.
      */
     match /holidays/{holidayId} {
-      allow get, list, delete: if isSignedIn();
-      allow write: if isSignedIn();
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if false;
+      allow delete: if isSignedIn();
     }
 
      /**
