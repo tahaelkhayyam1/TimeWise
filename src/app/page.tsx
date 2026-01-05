@@ -91,6 +91,8 @@ import {
 } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { Label } from '@/components/ui/label';
+import { useDataSeeder } from '@/lib/seed';
+import { QuoteCard } from '@/components/QuoteCard';
 
 const manualEntrySchema = z.object({
   dateTime: z.string().min(1, 'Date and time are required'),
@@ -109,8 +111,9 @@ type EditEntryForm = z.infer<typeof editEntrySchema>;
 
 export default function Home() {
   const { user, isUserLoading } = useUser();
+  const isSeeding = useDataSeeder();
 
-  if (isUserLoading) {
+  if (isUserLoading || isSeeding) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         Loading...
@@ -611,6 +614,8 @@ function Dashboard() {
                   )}
                 </CardContent>
               </Card>
+
+              <QuoteCard />
 
               <Card className="shadow-lg">
                 <CardHeader>

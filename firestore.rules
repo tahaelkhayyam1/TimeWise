@@ -31,7 +31,7 @@
  *
  * Structural Segregation: User-specific data (`time_entries`, `daily_summaries`) is segregated into
  * user-owned subcollections. Publicly readable configuration data is stored in separate top-level
- * collections (`/settings`, `/holidays`). This clean separation simplifies rules and improves query performance.
+ * collections (`/settings`, `/holidays`, `/quotes`). This clean separation simplifies rules and improves query performance.
  */
 rules_version = '2';
 service cloud.firestore {
@@ -164,6 +164,20 @@ service cloud.firestore {
      * @deny (update) No client can modify holidays to prevent accidental data corruption.
      */
     match /holidays/{holidayId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn();
+      allow delete: if isSignedIn();
+      allow update: if false;
+    }
+
+     /**
+     * @description Manages motivational quotes.
+     * @path /quotes/{quoteId}
+     * @allow (get, list) Any authenticated user can read the quotes.
+     * @allow (create, delete) Any authenticated user can add or remove a quote.
+     * @deny (update) No client can modify quotes to prevent accidental data corruption.
+     */
+    match /quotes/{quoteId} {
       allow get, list: if isSignedIn();
       allow create: if isSignedIn();
       allow delete: if isSignedIn();
