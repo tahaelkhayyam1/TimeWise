@@ -302,60 +302,6 @@ function Dashboard() {
     return { totalHours: hours, dailyBalance: balance };
   }, [entries, today, requiredHoursToday, currentTime]);
 
-  const weeklySummary = useMemo(() => {
-    if (!entries) return { weeklyBalance: 0 };
-
-    const now = new Date();
-    const weekStart = startOfWeek(now, { weekStartsOn: 1 });
-    const weekEnd = endOfWeek(now, { weekStartsOn: 1 });
-
-    const weeklyEntries = entries.filter((entry) => {
-      if (!entry.timestamp) return false;
-      const entryDate = entry.timestamp.toDate();
-      return isWithinInterval(entryDate, { start: weekStart, end: weekEnd });
-    });
-
-    const dailyHoursMap = new Map<string, number>();
-    let weeklyTarget = 0;
-    
-    const daysInWeek = eachDayOfInterval({ start: weekStart, end: weekEnd });
-
-    for (const day of daysInWeek) {
-      if (day > now) continue;
-      const dateStr = format(day, 'yyyy-MM-dd');
-      dailyHoursMap.set(dateStr, 0);
-      weeklyTarget += getRequiredHoursForDay(day);
-    }
-    
-    dailyHoursMap.forEach((_, dateStr) => {
-      const dayEntries = weeklyEntries
-        .filter(
-          (e) => e.timestamp && format(e.timestamp.toDate(), 'yyyy-MM-dd') === dateStr
-        )
-        .sort((a, b) => a.timestamp.toMillis() - b.timestamp.toMillis());
-
-      let dailyTotalMillis = 0;
-      let lastCheckIn: number | null = null;
-
-      for (let i = 0; i < dayEntries.length; i++) {
-        if (dayEntries[i].type === 'CHECK_IN') {
-          lastCheckIn = dayEntries[i].timestamp.toMillis();
-        } else if (dayEntries[i].type === 'CHECK_OUT' && lastCheckIn) {
-          dailyTotalMillis += dayEntries[i].timestamp.toMillis() - lastCheckIn;
-          lastCheckIn = null;
-        }
-      }
-      if (dailyTotalMillis > 0) {
-        dailyHoursMap.set(dateStr, dailyTotalMillis / (1000 * 60 * 60));
-      }
-    });
-
-    let totalWeeklyHours = 0;
-    dailyHoursMap.forEach((hours) => (totalWeeklyHours += hours));
-
-    return { weeklyBalance: totalWeeklyHours - weeklyTarget };
-  }, [entries, holidays]);
-
   const monthlySummary = useMemo(() => {
     if (!entries) return { monthlyBalance: 0 };
     const now = new Date();
@@ -543,6 +489,34 @@ function Dashboard() {
     return `${sign}${h}h ${m}m`;
   };
 
+  const handleExportCSV = () => {
+    if (!entries) return;
+
+    const headers = ['Type', 'Time', 'Reason'];
+    const csvRows = [
+      headers.join(','),
+      ...entries.map((entry) =>
+        [
+          entry.type,
+          entry.timestamp ? `"${format(entry.timestamp.toDate(), 'MMM d, yyyy HH:mm')}"` : 'Pending',
+          entry.reason || 'N/A',
+        ].join(',')
+      ),
+    ].join('\n');
+
+    const blob = new Blob([csvRows], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    if (link.href) {
+      URL.revokeObjectURL(link.href);
+    }
+    const url = URL.createObjectURL(blob);
+    link.href = url;
+    link.setAttribute('download', `time-entries-${today}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="bg-card border-b">
@@ -718,24 +692,6 @@ function Dashboard() {
                   </div>
                   <div
                     className={`flex flex-col items-center justify-center p-4 rounded-lg ${
-                      weeklySummary.weeklyBalance >= 0
-                        ? 'bg-green-100 dark:bg-green-900/30'
-                        : 'bg-red-100 dark:bg-red-900/30'
-                    }`}
-                  >
-                    <CardDescription>Weekly Balance</CardDescription>
-                    <p
-                      className={`text-2xl font-bold ${
-                        weeklySummary.weeklyBalance >= 0
-                          ? 'text-green-600 dark:text-green-400'
-                          : 'text-red-600 dark:text-red-400'
-                      }`}
-                    >
-                      {formatHours(weeklySummary.weeklyBalance)}
-                    </p>
-                  </div>
-                  <div
-                    className={`flex flex-col items-center justify-center p-4 rounded-lg ${
                       monthlySummary.monthlyBalance >= 0
                         ? 'bg-green-100 dark:bg-green-900/30'
                         : 'bg-red-100 dark:bg-red-900/30'
@@ -811,7 +767,7 @@ function Dashboard() {
           </div>
           <div className="lg:col-span-2 space-y-8" id="print-area">
             <h2 className="text-2xl font-bold hidden print-title">
-              Work Hours Report for {format(new Date(), 'eeee, MMM d')}
+              Work Hours Report for {user?.displayName} on {format(new Date(), 'eeee, MMM d')}
             </h2>
 
             <Card className="shadow-lg card-to-print">
@@ -868,7 +824,7 @@ function Dashboard() {
                   </CardDescription>
                 </div>
                 <div className="flex gap-2 no-print">
-                  <Button variant="outline" size="sm">
+                  <Button variant="outline" size="sm" onClick={handleExportCSV}>
                     <FileDown className="mr-2 h-4 w-4" />
                     Export CSV
                   </Button>
