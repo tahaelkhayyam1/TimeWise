@@ -871,16 +871,16 @@ function Dashboard() {
                       </Pie>
                     </PieChart>
                   </ChartContainer>
-                  <div className="grid grid-cols-2 gap-4 w-full">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 w-full">
                       <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                         <CardDescription>Total Hours</CardDescription>
-                        <p className="text-3xl font-bold text-primary">
+                        <p className="text-xl font-bold text-primary">
                           {formatHours(totalHours)}
                         </p>
                       </div>
                       <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                         <CardDescription>Total Break</CardDescription>
-                        <p className="text-3xl font-bold text-chart-3">
+                        <p className="text-xl font-bold text-chart-3">
                            {formatHours(totalBreakHours)}
                         </p>
                       </div>
@@ -893,7 +893,7 @@ function Dashboard() {
                       >
                         <CardDescription>Daily Balance</CardDescription>
                         <p
-                          className={`text-3xl font-bold ${
+                          className={`text-xl font-bold ${
                             dailyBalance >= 0
                               ? 'text-green-600 dark:text-green-400'
                               : 'text-red-600 dark:text-red-400'
@@ -904,7 +904,7 @@ function Dashboard() {
                       </div>
                       <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                           <CardDescription className="text-center">Leave Time</CardDescription>
-                           <div className="w-24 text-center text-3xl font-bold p-2">
+                           <div className="w-24 text-center text-xl font-bold p-2">
                             {expectedLeaveTime ? (
                               format(expectedLeaveTime, 'HH:mm')
                             ) : dailyBalance >= 0 ? (
@@ -913,6 +913,24 @@ function Dashboard() {
                               '--:--'
                             )}
                           </div>
+                      </div>
+                       <div
+                        className={`flex flex-col items-center justify-center p-4 rounded-lg ${
+                          monthlySummary.monthlyBalance >= 0
+                            ? 'bg-green-100 dark:bg-green-900/30'
+                            : 'bg-red-100 dark:bg-red-900/30'
+                        }`}
+                      >
+                        <CardDescription>Monthly Balance</CardDescription>
+                        <p
+                          className={`text-xl font-bold ${
+                            monthlySummary.monthlyBalance >= 0
+                              ? 'text-green-600 dark:text-green-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {formatHours(monthlySummary.monthlyBalance)}
+                        </p>
                       </div>
                   </div>
               </CardContent>
