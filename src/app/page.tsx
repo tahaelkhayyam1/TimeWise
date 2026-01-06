@@ -871,7 +871,7 @@ function Dashboard() {
                       </Pie>
                     </PieChart>
                   </ChartContainer>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 w-full">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
                       <div className="flex flex-col items-center justify-center p-4 bg-secondary rounded-lg">
                         <CardDescription>Total Hours</CardDescription>
                         <p className="text-xl font-bold text-primary">
@@ -913,24 +913,6 @@ function Dashboard() {
                               '--:--'
                             )}
                           </div>
-                      </div>
-                       <div
-                        className={`flex flex-col items-center justify-center p-4 rounded-lg ${
-                          monthlySummary.monthlyBalance >= 0
-                            ? 'bg-green-100 dark:bg-green-900/30'
-                            : 'bg-red-100 dark:bg-red-900/30'
-                        }`}
-                      >
-                        <CardDescription>Monthly Balance</CardDescription>
-                        <p
-                          className={`text-xl font-bold ${
-                            monthlySummary.monthlyBalance >= 0
-                              ? 'text-green-600 dark:text-green-400'
-                              : 'text-red-600 dark:text-red-400'
-                          }`}
-                        >
-                          {formatHours(monthlySummary.monthlyBalance)}
-                        </p>
                       </div>
                   </div>
               </CardContent>
