@@ -750,24 +750,7 @@ function Dashboard() {
                       {formatHours(dailyBalance)}
                     </p>
                   </div>
-                  <div
-                    className={`flex flex-col items-center justify-center p-4 rounded-lg ${
-                      monthlySummary.monthlyBalance >= 0
-                        ? 'bg-green-100 dark:bg-green-900/30'
-                        : 'bg-red-100 dark:bg-red-900/30'
-                    }`}
-                  >
-                    <CardDescription>Monthly Balance</CardDescription>
-                    <p
-                      className={`text-2xl font-bold ${
-                        monthlySummary.monthlyBalance >= 0
-                          ? 'text-green-600 dark:text-green-400'
-                          : 'text-red-600 dark:text-red-400'
-                      }`}
-                    >
-                      {formatHours(monthlySummary.monthlyBalance)}
-                    </p>
-                  </div>
+                  
                 </CardContent>
               </Card>
 
